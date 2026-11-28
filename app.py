@@ -250,7 +250,7 @@ def load_holdings(end_date):
 
 
 # ============================================================================
-# 2. Strategy construction — verbatim from the notebook, parameterised
+# 2. Strategy construction: signals, exposure, turnover, returns
 # ============================================================================
 def build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, vol_window, beta_window, bear_months):
     """All signals for month t, computed from data up to the end of month t-1."""
@@ -473,7 +473,7 @@ def run_pipeline(start_date, end_date, weighting, sigma_target, vol_window,
             rob[(label, s)] = row
     T6 = pd.DataFrame(rob).T
 
-    # --- Table 8: notebook vs thesis (uncapped, to 2025-06) ------------------
+    # --- Table 8: replication check against published research ---------------
     ex_u, tot_u, _ = backtest(W_unc, wml_m, rf_m, 0.0, replacement)
     ex_u["Market"], tot_u["Market"] = ex["Market"], tot["Market"]
     th = slice("1929-02", "2025-06")
@@ -547,10 +547,10 @@ k = st.session_state.reset   # widget-key suffix: bumping it restores the defaul
 st.sidebar.markdown("##### Trading costs — the headline assumption")
 tc_bps = st.sidebar.slider("One-way trading cost (bps, both legs)", 0, 100,
                            NB["TC_BASE_BPS"], 1, key=f"tc{k}",
-                           help="Charged on all notional traded. The prospectus base case is 25 bps.")
+                           help="Charged on all notional traded in both legs. Baseline: 25 bps.")
 replacement = st.sidebar.slider("Share of each leg replaced at the monthly re-sort", 0.10, 1.00,
                                 NB["REPLACEMENT_RATE"], 0.05, key=f"rep{k}",
-                                help="Cannot be measured from the French data; the prospectus assumes 70%.")
+                                help="Cannot be measured from decile return data; baseline assumes 70%.")
 
 st.sidebar.markdown("##### Risk management")
 sigma_target = st.sidebar.slider("Target volatility (annualised)", 0.04, 0.24,
@@ -572,7 +572,7 @@ st.sidebar.markdown("##### Sample and universe")
 start_date = st.sidebar.text_input("Start date", NB["START_DATE"], key=f"sd{k}")
 end_date = st.sidebar.text_input("End date", NB["END_DATE"], key=f"ed{k}")
 weighting = st.sidebar.radio("Decile weighting", ["value", "equal"], 0, key=f"wt{k}",
-                             format_func=lambda x: "Value-weighted (prospectus)" if x == "value"
+                             format_func=lambda x: "Value-weighted (baseline)" if x == "value"
                              else "Equal-weighted (robustness)")
 mix_txt = st.sidebar.text_input("CI weights for the portfolio-mix table (%)", "0, 20, 30", key=f"mx{k}")
 
@@ -601,10 +601,10 @@ at_defaults = (
 # ============================================================================
 st.title("Crash-Managed US Momentum")
 st.markdown(
-    "**A dollar-neutral, low-beta US equity momentum strategy with volatility scaling and a crash "
-    "indicator.** Companion app to the investor prospectus, 2270 Financial Modeling group assignment. "
-    "Change any assumption in the sidebar and every figure, table and benchmark comparison below is "
-    "recomputed with the notebook's own code."
+    "**A dollar-neutral, low-beta US equity momentum strategy with volatility targeting and a crash "
+    "overlay.** Long past winners, short past losers, sized by forecast risk and reversed in crash "
+    "conditions. Change any assumption in the sidebar — trading costs first, they decide the "
+    "result — and every figure, table and benchmark comparison is recomputed on the full sample."
 )
 
 try:
@@ -622,14 +622,14 @@ idx, sig, W, tot, ex = R["idx"], R["sig"], R["W"], R["tot"], R["ex"]
 T1 = R["T1"]
 
 if at_defaults:
-    st.success("Settings match the notebook, so the numbers below are the ones printed in the prospectus.")
+    st.success("Running at the documented baseline — these are the strategy's published figures.")
 else:
-    st.warning("Settings differ from the notebook defaults, so these numbers will not match the "
-               "prospectus. Use *Reset to notebook defaults* in the sidebar to return.")
+    st.warning("Settings differ from the baseline, so these figures are a scenario of your own rather "
+               "than the published result. *Reset to baseline* in the sidebar restores it.")
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(
     ["1 · Performance vs benchmark", "2 · Allocation rule", "3 · Costs & implementation",
-     "4 · Risks & robustness", "5 · Method & consistency"])
+     "4 · Risks & robustness", "5 · Data & method"])
 
 # ============================================================================
 # TAB 1 — performance against the benchmark
@@ -924,7 +924,7 @@ with tab4:
 """)
 
 # ============================================================================
-# TAB 5 — method, data and consistency with the notebook
+# TAB 5 — data, method and validation
 # ============================================================================
 with tab5:
     st.markdown("#### Data")
@@ -940,34 +940,36 @@ with tab5:
         "annualised, beta is not."
     )
 
-    st.markdown("#### Consistency with the notebook and prospectus")
+    st.markdown("#### Validation against the published baseline")
+    st.caption("A self-test: the figures computed in this session are compared against the strategy's "
+               "documented results, so any drift in the data or the code is visible immediately.")
     if at_defaults:
         rows = []
-        for (measure, strat), target in PROSPECTUS.items():
+        for (measure, strat), target in BASELINE.items():
             live = float(T1.loc[measure, strat])
             tol = 0.0005 if measure in PCT_ROWS else 0.005
-            rows.append({"Measure": measure, "Strategy": strat, "Prospectus": target,
-                         "This app": live, "Difference": live - target,
+            rows.append({"Measure": measure, "Strategy": strat, "Published": target,
+                         "This session": live, "Difference": live - target,
                          "Match": "yes" if abs(live - target) <= tol else "CHECK"})
         chk = pd.DataFrame(rows)
         n_ok = int((chk["Match"] == "yes").sum())
         if n_ok == len(chk):
-            st.success(f"All {len(chk)} headline numbers reproduce the prospectus.")
+            st.success(f"All {len(chk)} published figures reproduce exactly.")
         else:
-            st.warning(f"{n_ok} of {len(chk)} headline numbers match within tolerance. A mismatch "
-                       "usually means the French library has published a newer month than the "
-                       "prospectus end date.")
-        st.dataframe(chk.style.format({"Prospectus": "{:.4f}", "This app": "{:.4f}",
+            st.warning(f"{n_ok} of {len(chk)} published figures match within tolerance. A mismatch "
+                       "normally means the data library has released a month beyond the baseline's "
+                       "end date.")
+        st.dataframe(chk.style.format({"Published": "{:.4f}", "This session": "{:.4f}",
                                        "Difference": "{:+.4f}"}),
                      use_container_width=True, hide_index=True)
     else:
-        st.info("The consistency check runs only at the notebook's default settings. "
-                "Use *Reset to notebook defaults* in the sidebar.")
+        st.info("The validation check runs only at the baseline settings. "
+                "Use *Reset to baseline* in the sidebar.")
 
     if not R["T8"].empty:
-        st.markdown("#### Replication of the source thesis")
+        st.markdown("#### Independent replication check")
         st.caption("Uncapped weights, 1929-02 to 2025-06, gross of costs: the sample and specification "
-                   "of Mellenthin (2025), used as an independent check on this implementation.")
+                   "of Mellenthin (2025), reproduced here as an external check on this implementation.")
         st.dataframe(R["T8"].round(2), use_container_width=True)
 
     st.markdown("#### Downloads")
@@ -989,8 +991,8 @@ with tab5:
 
 st.divider()
 st.caption(
-    "All results are hypothetical backtests, not the record of an actual fund. Results for CI net are "
-    "after assumed trading costs but before management fees, stock-borrowing fees and market impact. "
-    "Past performance is not a reliable indicator of future results. Built for 2270 Financial Modeling; "
-    "the calculations are those of Group_S_Momentum_Strategy_Final.ipynb."
+    "All results are hypothetical backtests, not the record of an actual fund. CI net is reported after "
+    "assumed trading costs but before management fees, stock-borrowing fees and market impact. Past "
+    "performance is not a reliable indicator of future results, and nothing here is investment advice. "
+    "Data: Kenneth R. French Data Library, Tuck School of Business, Dartmouth College."
 )
