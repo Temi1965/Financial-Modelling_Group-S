@@ -1,16 +1,98 @@
 """
-Crash-Managed US Momentum — interactive backtest
-================================================
-Companion app to the investor prospectus "Crash-Managed US Momentum"
-(2270 Financial Modeling, group assignment).
+Crash-Managed US Momentum
+=========================
+An interactive research terminal for risk-managed equity momentum.
 
-The calculations are the ones in Group_S_Momentum_Strategy_Final.ipynb:
-the functions build_signals / make_weights / turnover / backtest / capm /
-perf_table are reproduced unchanged, with the notebook's module-level
-constants exposed as controls. At the default settings the app reproduces
-every number in the prospectus (see the "Method & consistency" tab).
+Backtests a dollar-neutral US equity momentum strategy under three
+risk-management regimes and reports its performance against the US equity
+market, over any sample from 1929 to the present month.
 
-Run locally:   streamlit run app.py
+Buying past winners and shorting past losers is one of the most robust return
+patterns in equities, and one of the most dangerous: the unmanaged strategy
+lost 78% in August 1932 and 95% peak-to-trough. This tool implements the two
+best-known remedies and lets you examine, assumption by assumption, how much
+of momentum's reward survives them once risk management and trading costs are
+accounted for.
+
+Strategies
+----------
+MOM    Plain momentum. Long the top decile of 12-2 month returns, short the
+       bottom decile, at constant unit exposure. The unmanaged baseline.
+
+CVOL   Volatility-targeted momentum. Exposure is set to a target volatility
+       divided by a forecast of momentum's own volatility, so portfolio risk
+       stays near its target instead of exploding in turbulent markets.
+
+CI     Crash-managed momentum. As CVOL, but the position is reversed — long
+       losers, short winners — when a crash state is detected: a market that
+       has fallen over two years, has just turned upward, and in which the
+       beta of momentum has gone negative. Those are the conditions in which
+       beaten-down high-beta losers rebound violently and the short leg does
+       the damage.
+
+Each strategy is reported gross, and the crash-managed strategy also net of
+trading costs, which for a monthly-rebalanced long/short book are large enough
+to decide on their own whether the strategy is viable.
+
+Usage
+-----
+    streamlit run app.py
+
+Work from the sidebar: every control re-runs the full backtest, and every
+figure, table and benchmark comparison updates with it. The controls are
+ordered by how much they matter to the result.
+
+    Trading cost        The decisive assumption. Charged on all notional
+                        traded in both legs. Watch the break-even figure on
+                        the first tab: above that cost, the strategy no longer
+                        beats the market on a risk-adjusted basis.
+    Replacement rate    How much of each leg the monthly re-sort actually
+                        turns over. This cannot be measured from decile
+                        return data, so it is an input to be stress-tested
+                        rather than a known quantity.
+    Target volatility   The risk level the strategy aims at.
+    Exposure cap        A hard leverage limit. A cap of 1.5 permits at most
+                        300% gross equity exposure at 0% net.
+    Estimation windows  Sensitivity of the volatility forecast and the crash
+                        signal to the look-back period used.
+    Sample and universe Sub-period behaviour, and value- against
+                        equal-weighted decile construction.
+
+Five tabs cover performance against the benchmark, the allocation rule and
+current positioning, costs and implementation, risks and robustness, and the
+underlying data and method.
+
+Data
+----
+Kenneth R. French Data Library (Tuck School of Business, Dartmouth College),
+retrieved live through the pandas-datareader API with a direct HTTP download as
+fallback: the ten portfolios formed on prior (12-2) return, monthly and daily,
+plus the Fama-French three factors, monthly and daily, for the market return
+and the one-month Treasury-bill rate. The decile portfolios are built from
+CRSP, which retains delisted firms and their delisting returns. No data is
+bundled with the application; the first run downloads it and caches it for
+24 hours.
+
+Method
+------
+Every allocation decision for month t uses only data observed up to the last
+trading day of month t-1. The point-in-time table on the allocation tab makes
+that lag explicit, month by month. Returns are monthly and include dividends.
+Means are annualised by 12 and standard deviations by the square root of 12.
+The Sharpe ratio uses returns in excess of the one-month bill. Alpha and beta
+come from a CAPM regression of monthly excess returns on the market excess
+return, with alpha annualised and beta reported as estimated.
+
+Limitations
+-----------
+Results are hypothetical backtests, not the record of a traded fund. Modelled
+costs cover commission and spread on traded notional only: management fees,
+stock-borrowing costs on the short leg, market impact and short recalls are not
+included and would each reduce returns further. The deciles are paper
+portfolios of roughly 1,150 stocks, and the crash rule was formulated with
+knowledge of the historical crashes it detects, so its backtested performance
+should not be read as out-of-sample evidence. Nothing here is investment
+advice.
 """
 
 import io
@@ -30,7 +112,7 @@ warnings.filterwarnings("ignore")
 st.set_page_config(page_title="Crash-Managed US Momentum", layout="wide", page_icon="📈")
 
 # ============================================================================
-# 0. Notebook constants (the defaults the prospectus was computed with)
+# 0. Reference configuration — the strategy's documented baseline
 # ============================================================================
 NB = dict(
     START_DATE="1929-02-01",
@@ -47,8 +129,8 @@ NB = dict(
 TC_BPS_GRID = [0, 10, 25, 50]
 REPLACEMENT_GRID = [0.5, 0.7, 0.9]
 
-# Headline numbers printed in the prospectus, used only for the consistency check.
-PROSPECTUS = {
+# Published baseline results, used only by the validation check on the last tab.
+BASELINE = {
     ("Ann. average return", "CI net"): 0.1259, ("Ann. volatility", "CI net"): 0.1587,
     ("Sharpe ratio", "CI net"): 0.59, ("Beta", "CI net"): -0.02, ("Max drawdown", "CI net"): -0.348,
     ("Ann. average return", "CI"): 0.1974, ("Ann. volatility", "CI"): 0.1604,
@@ -454,9 +536,9 @@ if "reset" not in st.session_state:
     st.session_state.reset = 0
 
 st.sidebar.title("Assumptions")
-st.sidebar.caption("Every control re-runs the full backtest. The defaults are the notebook's.")
+st.sidebar.caption("Every control re-runs the full backtest. The defaults are the documented baseline.")
 
-if st.sidebar.button("Reset to notebook defaults", use_container_width=True):
+if st.sidebar.button("Reset to baseline", use_container_width=True):
     st.session_state.reset += 1
     st.rerun()
 
@@ -505,11 +587,13 @@ except Exception:
     MIX = [0.0, 0.2, 0.3]
 
 at_defaults = (
-    start_date == NB["START_DATE"] and end_date == NB["END_DATE"] and weighting == NB["WEIGHTING"]
-    and abs(sigma_target - NB["SIGMA_TARGET"]) < 1e-9 and vol_window == NB["VOL_WINDOW"]
+    start_date.strip() == NB["START_DATE"] and end_date.strip() == NB["END_DATE"]
+    and weighting == NB["WEIGHTING"] and vol_window == NB["VOL_WINDOW"]
     and beta_window == NB["BETA_WINDOW"] and bear_months == NB["BEAR_MONTHS"]
-    and abs(cap - NB["MAX_LEVERAGE"]) < 1e-9 and tc_bps == NB["TC_BASE_BPS"]
-    and abs(replacement - NB["REPLACEMENT_RATE"]) < 1e-9
+    and tc_bps == NB["TC_BASE_BPS"]
+    and abs(sigma_target - NB["SIGMA_TARGET"]) < 1e-6
+    and abs(cap - NB["MAX_LEVERAGE"]) < 1e-6
+    and abs(replacement - NB["REPLACEMENT_RATE"]) < 1e-6
 )
 
 # ============================================================================
