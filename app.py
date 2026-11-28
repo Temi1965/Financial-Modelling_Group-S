@@ -1,10 +1,16 @@
 """
-Crash-Managed US Momentum — Streamlit app
-Reproduces the backtest, tables and figures of the notebook
-`Group_S_Momentum_Strategy_Final.ipynb` / the investor prospectus
-"Crash-Managed US Momentum".
+Crash-Managed US Momentum — interactive backtest
+================================================
+Companion app to the investor prospectus "Crash-Managed US Momentum"
+(2270 Financial Modeling, group assignment).
 
-Run with:  streamlit run app.py
+The calculations are the ones in Group_S_Momentum_Strategy_Final.ipynb:
+the functions build_signals / make_weights / turnover / backtest / capm /
+perf_table are reproduced unchanged, with the notebook's module-level
+constants exposed as controls. At the default settings the app reproduces
+every number in the prospectus (see the "Method & consistency" tab).
+
+Run locally:   streamlit run app.py
 """
 
 import io
@@ -24,36 +30,74 @@ warnings.filterwarnings("ignore")
 st.set_page_config(page_title="Crash-Managed US Momentum", layout="wide", page_icon="📈")
 
 # ============================================================================
-# 0. Constants / defaults (same as the notebook)
+# 0. Notebook constants (the defaults the prospectus was computed with)
 # ============================================================================
-DEFAULT_START = "1929-02-01"
-DEFAULT_END = "2026-09-30"
+NB = dict(
+    START_DATE="1929-02-01",
+    END_DATE="2026-09-30",
+    SIGMA_TARGET=0.12,
+    VOL_WINDOW=126,
+    BETA_WINDOW=126,
+    BEAR_MONTHS=24,
+    MAX_LEVERAGE=1.5,
+    WEIGHTING="value",
+    TC_BASE_BPS=25,
+    REPLACEMENT_RATE=0.70,
+)
+TC_BPS_GRID = [0, 10, 25, 50]
+REPLACEMENT_GRID = [0.5, 0.7, 0.9]
 
-COLORS = {
-    "CI net": "#1F3864", "CI": "#257de0", "CVOL": "#f47230",
-    "MOM": "#00b894", "Market": "#666666", "T-bills": "#b0b0b0",
+# Headline numbers printed in the prospectus, used only for the consistency check.
+PROSPECTUS = {
+    ("Ann. average return", "CI net"): 0.1259, ("Ann. volatility", "CI net"): 0.1587,
+    ("Sharpe ratio", "CI net"): 0.59, ("Beta", "CI net"): -0.02, ("Max drawdown", "CI net"): -0.348,
+    ("Ann. average return", "CI"): 0.1974, ("Ann. volatility", "CI"): 0.1604,
+    ("Sharpe ratio", "CI"): 1.04, ("Beta", "CI"): -0.03, ("Max drawdown", "CI"): -0.304,
+    ("Ann. average return", "CVOL"): 0.1774, ("Ann. volatility", "CVOL"): 0.1621,
+    ("Sharpe ratio", "CVOL"): 0.90, ("Beta", "CVOL"): -0.17, ("Max drawdown", "CVOL"): -0.436,
+    ("Ann. average return", "MOM"): 0.1647, ("Ann. volatility", "MOM"): 0.2786,
+    ("Sharpe ratio", "MOM"): 0.48, ("Beta", "MOM"): -0.55, ("Max drawdown", "MOM"): -0.955,
+    ("Ann. average return", "Market"): 0.1108, ("Ann. volatility", "Market"): 0.1843,
+    ("Sharpe ratio", "Market"): 0.42, ("Beta", "Market"): 1.00, ("Max drawdown", "Market"): -0.837,
 }
+THESIS = {"Sharpe ratio": [0.46, 0.90, 1.06], "Skewness": [-2.21, -0.29, 1.02],
+          "Excess kurtosis": [16.05, 1.99, 6.56]}
+
+COLORS = {"CI net": "#1F3864", "CI": "#257de0", "CVOL": "#f47230",
+          "MOM": "#00b894", "Market": "#666666", "T-bills": "#b0b0b0"}
+STRATS = ["CI net", "CI", "CVOL", "MOM", "Market"]
 
 BASE_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
-FILES = {
-    "mom_m": "10_Portfolios_Prior_12_2_CSV.zip",
-    "mom_d": "10_Portfolios_Prior_12_2_Daily_CSV.zip",
-    "ff_m": "F-F_Research_Data_Factors_CSV.zip",
-    "ff_d": "F-F_Research_Data_Factors_daily_CSV.zip",
-}
-PDR_NAMES = {
-    "mom_m": "10_Portfolios_Prior_12_2", "mom_d": "10_Portfolios_Prior_12_2_Daily",
-    "ff_m": "F-F_Research_Data_Factors", "ff_d": "F-F_Research_Data_Factors_daily",
-}
+FILES = {"mom_m": "10_Portfolios_Prior_12_2_CSV.zip",
+         "mom_d": "10_Portfolios_Prior_12_2_Daily_CSV.zip",
+         "ff_m": "F-F_Research_Data_Factors_CSV.zip",
+         "ff_d": "F-F_Research_Data_Factors_daily_CSV.zip"}
+PDR_NAMES = {"mom_m": "10_Portfolios_Prior_12_2", "mom_d": "10_Portfolios_Prior_12_2_Daily",
+             "ff_m": "F-F_Research_Data_Factors", "ff_d": "F-F_Research_Data_Factors_daily"}
+
+PCT_ROWS = ["Ann. average return", "CAGR", "Ann. volatility", "Alpha (ann.)",
+            "Worst month", "Best month", "Max drawdown"]
 
 # ============================================================================
-# 1. Data loading (pandas-datareader primary, direct HTTP fallback)
+# 1. Data access — pandas-datareader API first, direct HTTP download as fallback
 # ============================================================================
 def fetch_french(fname, block=0, pct=True):
-    """Download a French-library zip and return the requested data block as a DataFrame (in decimals)."""
-    r = requests.get(BASE_URL + fname, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
-    r.raise_for_status()
-    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+    """Download a French-library zip and return one data block as a DataFrame (decimals)."""
+    last_err = None
+    content = None
+    for _ in range(3):
+        try:
+            r = requests.get(BASE_URL + fname, timeout=90,
+                             headers={"User-Agent": "Mozilla/5.0 (compatible; academic research)"})
+            r.raise_for_status()
+            content = r.content
+            break
+        except Exception as e:
+            last_err = e
+    if content is None:
+        raise RuntimeError(f"Could not download {fname}: {last_err}")
+
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
         text = z.read(z.namelist()[0]).decode("latin-1")
     lines = text.splitlines()
     row = re.compile(r"^\s*(\d{6}|\d{8})\s*,")
@@ -84,7 +128,6 @@ def fetch_french(fname, block=0, pct=True):
 def _load(key, end_date, block=0):
     """Primary route: pandas-datareader API. Fallback: direct HTTP download of the same file."""
     daily = key.endswith("_d")
-    source = None
     try:
         import pandas_datareader.data as web
         df = web.DataReader(PDR_NAMES[key], "famafrench", start="1926-01-01", end=end_date)[block].copy()
@@ -106,31 +149,29 @@ def _load(key, end_date, block=0):
     return df.loc[:end], source
 
 
-@st.cache_data(show_spinner=False, ttl=60 * 60 * 24)
+@st.cache_data(show_spinner=False, persist="disk", ttl=60 * 60 * 24)
 def load_all_data(end_date, weighting):
-    """Load the four French-library datasets needed for the backtest."""
     blk = 0 if weighting == "value" else 1
     sources = {}
-    mom_m, sources["mom_m"] = _load("mom_m", end_date, blk)
-    mom_d, sources["mom_d"] = _load("mom_d", end_date, blk)
-    ff_m, sources["ff_m"] = _load("ff_m", end_date, 0)
-    ff_d, sources["ff_d"] = _load("ff_d", end_date, 0)
+    mom_m, sources["10 portfolios formed on prior (12-2) return, monthly"] = _load("mom_m", end_date, blk)
+    mom_d, sources["10 portfolios formed on prior (12-2) return, daily"] = _load("mom_d", end_date, blk)
+    ff_m, sources["Fama-French 3 factors, monthly"] = _load("ff_m", end_date, 0)
+    ff_d, sources["Fama-French 3 factors, daily"] = _load("ff_d", end_date, 0)
     return mom_m, mom_d, ff_m, ff_d, sources
 
 
-@st.cache_data(show_spinner=False, ttl=60 * 60 * 24)
+@st.cache_data(show_spinner=False, persist="disk", ttl=60 * 60 * 24)
 def load_holdings(end_date):
-    n_firms = fetch_french(FILES["mom_m"], 2, pct=False)
-    avg_size = fetch_french(FILES["mom_m"], 3, pct=False)
     end = pd.Period(end_date, "M")
-    return n_firms.loc[:end], avg_size.loc[:end]
+    return (fetch_french(FILES["mom_m"], 2, pct=False).loc[:end],
+            fetch_french(FILES["mom_m"], 3, pct=False).loc[:end])
 
 
 # ============================================================================
-# 2. Strategy construction (signals, weights, backtest) — identical logic
-#    to the notebook, parameterised by the sidebar controls.
+# 2. Strategy construction — verbatim from the notebook, parameterised
 # ============================================================================
 def build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, vol_window, beta_window, bear_months):
+    """All signals for month t, computed from data up to the end of month t-1."""
     mkt_ex = mkt_ex_d.reindex(wml_d.index)
     var_d = (wml_d ** 2).rolling(vol_window).sum() * 21 / vol_window
     beta_d = wml_d.rolling(beta_window).cov(mkt_ex) / mkt_ex.rolling(beta_window).var()
@@ -141,7 +182,7 @@ def build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, vol_window, beta_window, bear_m
     bear = (mkt_2y < 0)
     rebound = bear & (mkt_m > 0)
     crash = rebound & (beta_mom.reindex(mkt_m.index) < 0)
-    sig = pd.DataFrame({
+    sig = pd.DataFrame({   # shift(1): the value known at the end of t-1 is used for month t
         "sigma_hat": sigma_ann.shift(1), "beta_mom": beta_mom.shift(1), "mkt_2y": mkt_2y.shift(1),
         "bear": bear.shift(1), "rebound": rebound.shift(1), "crash": crash.shift(1),
     }).reindex(wml_m.index)
@@ -153,13 +194,12 @@ def make_weights(sig, idx, sigma_target, cap):
     scale = sigma_target / sig.loc[idx, "sigma_hat"]
     if cap is not None:
         scale = scale.clip(upper=cap)
-    return pd.DataFrame({
-        "MOM": 1.0, "CVOL": scale,
-        "CI": np.where(sig.loc[idx, "crash"], -scale, scale),
-    }, index=idx)
+    return pd.DataFrame({"MOM": 1.0, "CVOL": scale,
+                         "CI": np.where(sig.loc[idx, "crash"], -scale, scale)}, index=idx)
 
 
 def turnover(w, replacement):
+    """Notional traded per month per unit of capital, counting BOTH legs."""
     prev = w.shift(1).fillna(0.0)
     same_side = np.sign(w) == np.sign(prev)
     kept = pd.Series(np.where(same_side, np.minimum(w.abs(), prev.abs()), 0.0), index=w.index)
@@ -167,17 +207,17 @@ def turnover(w, replacement):
     return 2 * one_leg
 
 
-def backtest(W, wml_m, rf_m, tc_bps=0.0, wml=None, replacement=0.70):
-    wml = (wml_m if wml is None else wml).loc[W.index]
+def backtest(W, wml_series, rf_m, tc_bps=0.0, replacement=NB["REPLACEMENT_RATE"]):
+    wml = wml_series.loc[W.index]
     gross = W.mul(wml, axis=0)
     traded = W.apply(lambda w: turnover(w, replacement))
-    cost = traded * tc_bps / 1e4
-    ex = gross - cost
+    ex = gross - traded * tc_bps / 1e4
     total = ex.add(rf_m.loc[W.index], axis=0)
     return ex, total, traded
 
 
 def cum(r):
+    """Cumulative wealth of $1, with the series starting at exactly 1.00."""
     c = (1 + r).cumprod()
     return pd.concat([pd.Series({r.index[0] - 1: 1.0}), c])
 
@@ -193,12 +233,12 @@ def capm(y, x):
 
 def perf_table(tot, ex, cols):
     rows = {}
-    mkt_ex = ex["Market"]
-    mkt_tot = tot["Market"]
+    mkt_ex, mkt_tot = ex["Market"], tot["Market"]
     for s in cols:
         r, e = tot[s].dropna(), ex[s].dropna()
         a, b, ta, res = capm(e, mkt_ex.loc[e.index])
         wealth = (1 + r).cumprod()
+        d = r - mkt_tot.loc[r.index]
         rows[s] = {
             "Ann. average return": r.mean() * 12,
             "CAGR": wealth.iloc[-1] ** (12 / len(r)) - 1,
@@ -208,8 +248,7 @@ def perf_table(tot, ex, cols):
             "t(alpha)": ta if s != "Market" else np.nan,
             "Beta": b,
             "Information ratio": (a * 12) / (res.std(ddof=1) * np.sqrt(12)) if s != "Market" else np.nan,
-            "Information ratio vs market": ((r - mkt_tot.loc[r.index]).mean() * 12 /
-                                             ((r - mkt_tot.loc[r.index]).std() * np.sqrt(12))) if s != "Market" else np.nan,
+            "Information ratio vs market": (d.mean() * 12 / (d.std() * np.sqrt(12))) if s != "Market" else np.nan,
             "Skewness": r.skew(),
             "Excess kurtosis": r.kurt(),
             "Worst month": r.min(),
@@ -220,9 +259,158 @@ def perf_table(tot, ex, cols):
     return pd.DataFrame(rows)
 
 
-PCT_ROWS = ["Ann. average return", "CAGR", "Ann. volatility", "Alpha (ann.)", "Worst month", "Best month", "Max drawdown"]
+# ============================================================================
+# 3. One cached pipeline: data -> signals -> weights -> returns -> tables
+# ============================================================================
+@st.cache_data(show_spinner="Running backtest…")
+def run_pipeline(start_date, end_date, weighting, sigma_target, vol_window,
+                 beta_window, bear_months, cap, tc_bps, replacement):
+    mom_m, mom_d, ff_m, ff_d, sources = load_all_data(end_date, weighting)
+
+    lo, hi = mom_m.columns[0], mom_m.columns[-1]
+    wml_m = (mom_m[hi] - mom_m[lo]).rename("WML")
+    wml_d = (mom_d[mom_d.columns[-1]] - mom_d[mom_d.columns[0]]).rename("WML")
+    rf_m = ff_m["RF"]
+    mkt_m = (ff_m["Mkt-RF"] + ff_m["RF"]).rename("Market")
+    mkt_ex_m = ff_m["Mkt-RF"]
+    mkt_ex_d = ff_d["Mkt-RF"].reindex(wml_d.index)
+
+    sig = build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, vol_window, beta_window, bear_months)
+
+    start = pd.Period(start_date, "M")
+    end = min(pd.Period(end_date, "M"), wml_m.index[-1], mkt_m.index[-1])
+    idx = wml_m.loc[start:end].index
+    W = make_weights(sig, idx, sigma_target, cap)
+    if W.isna().any().any():
+        W = W.dropna()
+        idx = W.index
+
+    ex, tot, traded = backtest(W, wml_m, rf_m, 0.0, replacement)
+    ex_net, tot_net, _ = backtest(W, wml_m, rf_m, tc_bps, replacement)
+    ex["CI net"], tot["CI net"] = ex_net["CI"], tot_net["CI"]
+    tot["Market"], ex["Market"] = mkt_m.loc[idx], mkt_ex_m.loc[idx]
+    tot["T-bills"] = rf_m.loc[idx]
+
+    W_unc = make_weights(sig, idx, sigma_target, None)
+    T1 = perf_table(tot, ex, STRATS)
+
+    # --- break-even one-way cost (costs enter linearly, so `traded` is reused) --
+    gross_ci = W["CI"] * wml_m.loc[idx]
+    mkt_sr = T1.loc["Sharpe ratio", "Market"]
+    grid = np.arange(0, 201)
+    sr = []
+    for c in grid:
+        e_ = gross_ci - traded["CI"] * c / 1e4
+        sr.append(e_.mean() / e_.std() * np.sqrt(12))
+    above = grid[np.array(sr) > mkt_sr]
+    breakeven = int(above.max()) if len(above) else 0
+
+    # --- Table 2: sub-periods ------------------------------------------------
+    subs = [("Full sample", str(idx[0]), str(idx[-1])), ("1929–1969", str(idx[0]), "1969-12"),
+            ("1970–1999", "1970-01", "1999-12"), ("2000–latest", "2000-01", str(idx[-1])),
+            ("Last 10 years", str(idx[-1] - 119), str(idx[-1])),
+            ("Since thesis (2025-07+)", "2025-07", str(idx[-1]))]
+    rows = []
+    for name, a, b in subs:
+        sub = tot.loc[a:b]
+        if len(sub) < 12:
+            continue
+        t_ = perf_table(sub, ex.loc[a:b], STRATS)
+        for s in STRATS:
+            rows.append({"Period": name, "Strategy": s, "Months": len(sub),
+                         "Ann. return": t_.loc["Ann. average return", s],
+                         "Volatility": t_.loc["Ann. volatility", s],
+                         "Sharpe": t_.loc["Sharpe ratio", s],
+                         "Alpha": t_.loc["Alpha (ann.)", s], "Beta": t_.loc["Beta", s]})
+    T2 = pd.DataFrame(rows).set_index(["Period", "Strategy"])
+
+    # --- Table 3: crash periods ----------------------------------------------
+    periods = [("1930-01", "1939-12", "Panel A: 1930s"), ("2000-01", "2009-12", "Panel B: 2000s"),
+               (max("2019-01", str(idx[0])), str(idx[-1]), f"Panel C: 2019–{idx[-1]}")]
+    crash_rows = []
+    for a, b, t in periods:
+        if len(tot.loc[a:b]) < 12:
+            continue
+        t_ = perf_table(tot.loc[a:b], ex.loc[a:b], ["CI net", "CI", "CVOL", "MOM"])
+        for s in ["CI net", "CI", "CVOL", "MOM"]:
+            crash_rows.append({"Period": t, "Strategy": s,
+                               "Cumulative return": t_.loc["Final value of $1", s] - 1,
+                               "Worst month": t_.loc["Worst month", s],
+                               "Max drawdown": t_.loc["Max drawdown", s],
+                               "Skewness": t_.loc["Skewness", s],
+                               "Excess kurtosis": t_.loc["Excess kurtosis", s],
+                               "Sharpe": t_.loc["Sharpe ratio", s]})
+    T3 = pd.DataFrame(crash_rows).set_index(["Period", "Strategy"]) if crash_rows else pd.DataFrame()
+
+    # --- Table 4: ten worst MOM months ---------------------------------------
+    worst = tot.loc[idx, "MOM"].nsmallest(10).index
+    T4 = pd.DataFrame({
+        "MOM": tot.loc[worst, "MOM"], "CVOL": tot.loc[worst, "CVOL"], "CI": tot.loc[worst, "CI"],
+        "CI net": tot.loc[worst, "CI net"], "Market (t)": mkt_m.loc[worst],
+        "Market 2Y (t-1)": sig.loc[worst, "mkt_2y"], "beta_MOM (t-1)": sig.loc[worst, "beta_mom"],
+        "sigma_hat (t-1)": sig.loc[worst, "sigma_hat"], "CI on": sig.loc[worst, "crash"],
+        "CVOL weight": W.loc[worst, "CVOL"], "CI weight": W.loc[worst, "CI"]})
+
+    # --- Table 5 / 5b: cost and replacement sensitivity ----------------------
+    cost_grid = sorted(set(TC_BPS_GRID + [tc_bps]))
+    cost_rows = []
+    for c in cost_grid:
+        ex_c, tot_c, tr = backtest(W, wml_m, rf_m, c, replacement)
+        tot_c["Market"], ex_c["Market"] = tot["Market"], ex["Market"]
+        t_ = perf_table(tot_c, ex_c, ["CI", "CVOL", "MOM"])
+        for s in ["CI", "CVOL", "MOM"]:
+            cost_rows.append({"Cost (bps, one-way)": c, "Strategy": s,
+                              "Avg. monthly turnover (both legs)": tr[s].mean(),
+                              "Ann. return": t_.loc["Ann. average return", s],
+                              "Sharpe": t_.loc["Sharpe ratio", s],
+                              "Alpha": t_.loc["Alpha (ann.)", s],
+                              "Final value of $1": t_.loc["Final value of $1", s]})
+    T5 = pd.DataFrame(cost_rows).set_index(["Cost (bps, one-way)", "Strategy"])
+
+    rep_rows = {}
+    for rr in sorted(set(REPLACEMENT_GRID + [replacement])):
+        for c in [x for x in cost_grid if x > 0]:
+            e_, t_, tr_ = backtest(W, wml_m, rf_m, c, rr)
+            rep_rows[(f"{rr:.0%} replaced", f"{c} bps")] = {
+                "CI turnover": tr_["CI"].mean(), "CI ann. return": t_["CI"].mean() * 12,
+                "CI Sharpe": e_["CI"].mean() / e_["CI"].std() * np.sqrt(12)}
+    T5b = pd.DataFrame(rep_rows).T
+
+    # --- Table 6: leverage cap ------------------------------------------------
+    rob = {}
+    for cp in sorted(set([None, 2.0, cap, 1.0, 0.5]), key=lambda x: (x is None, x)):
+        Wc = make_weights(sig, idx, sigma_target, cp)[["CVOL", "CI"]]
+        e_, t_, _ = backtest(Wc, wml_m, rf_m, 0.0, replacement)
+        e_["Market"], t_["Market"] = ex["Market"], tot["Market"]
+        p = perf_table(t_, e_, ["CI", "CVOL"])
+        for s in ["CI", "CVOL"]:
+            row = p[s][["Ann. average return", "Ann. volatility", "Sharpe ratio", "Alpha (ann.)",
+                        "Beta", "Information ratio", "Max drawdown"]].copy()
+            row["Max gross exposure"] = 2 * Wc[s].abs().max()
+            label = "uncapped" if cp is None else f"|w| <= {cp}" + (" (selected)" if cp == cap else "")
+            rob[(label, s)] = row
+    T6 = pd.DataFrame(rob).T
+
+    # --- Table 8: notebook vs thesis (uncapped, to 2025-06) ------------------
+    ex_u, tot_u, _ = backtest(W_unc, wml_m, rf_m, 0.0, replacement)
+    ex_u["Market"], tot_u["Market"] = ex["Market"], tot["Market"]
+    th = slice("1929-02", "2025-06")
+    T8 = pd.DataFrame()
+    if len(tot_u.loc[th]) >= 24:
+        T8 = perf_table(tot_u.loc[th], ex_u.loc[th], ["MOM", "CVOL", "CI"]).loc[
+            ["Sharpe ratio", "Skewness", "Excess kurtosis"]]
+        for key, vals in THESIS.items():
+            T8.loc[f"{key} (thesis)"] = vals
+
+    return dict(idx=idx, sig=sig, W=W, W_unc=W_unc, ex=ex, tot=tot, traded=traded,
+                T1=T1, T2=T2, T3=T3, T4=T4, T5=T5, T5b=T5b, T6=T6, T8=T8,
+                breakeven=breakeven, mkt_sr=mkt_sr, sources=sources, periods=periods,
+                lo=lo, hi=hi, rf_m=rf_m, wml_m=wml_m)
 
 
+# ============================================================================
+# 4. Formatting helpers
+# ============================================================================
 def fmt_table(tbl):
     out = tbl.copy().astype(object)
     for rname in out.index:
@@ -245,140 +433,6 @@ def style_axes(ax):
         ax.spines[sp].set_visible(False)
 
 
-# ============================================================================
-# 3. Sidebar — user controls
-# ============================================================================
-st.sidebar.title("📈 Strategy settings")
-
-st.sidebar.markdown("**Backtest period**")
-start_date = st.sidebar.text_input("Start date (YYYY-MM-DD)", DEFAULT_START)
-end_date = st.sidebar.text_input("End date (YYYY-MM-DD)", DEFAULT_END)
-
-st.sidebar.markdown("**Strategy assumptions**")
-sigma_target_pct = st.sidebar.slider("Target volatility (annualised, %)", 4.0, 24.0, 12.0, 0.5)
-vol_window = st.sidebar.slider("Volatility-forecast window (trading days)", 42, 252, 126, 21)
-beta_window = st.sidebar.slider("Momentum-beta window (trading days)", 42, 252, 126, 21)
-bear_months = st.sidebar.slider("Bear-market look-back (months)", 6, 36, 24, 1)
-max_leverage = st.sidebar.slider("Maximum momentum exposure |w| (cap)", 0.5, 3.0, 1.5, 0.1)
-weighting = st.sidebar.radio("Decile weighting", ["value", "equal"], index=0,
-                              format_func=lambda x: "Value-weighted" if x == "value" else "Equal-weighted")
-
-st.sidebar.markdown("**Trading costs**")
-tc_base_bps = st.sidebar.slider("Base-case trading cost (bps, one-way)", 0, 100, 25, 5)
-replacement_rate_pct = st.sidebar.slider("Monthly replacement rate (%)", 10, 100, 70, 5)
-
-st.sidebar.markdown("**Diversification mix (Section 9)**")
-mix_weights_input = st.sidebar.text_input("CI allocation weights (comma-separated, %)", "0, 20, 30")
-
-st.sidebar.markdown("---")
-if st.sidebar.button("🔄 Re-download data", type="primary", use_container_width=True):
-    st.cache_data.clear()
-    st.rerun()
-st.sidebar.caption(
-    "Changing any setting above re-runs the backtest instantly; data is cached for 24 hours. "
-    "Use the button to pull fresh data from the French library."
-)
-
-SIGMA_TARGET = sigma_target_pct / 100.0
-REPLACEMENT_RATE = replacement_rate_pct / 100.0
-try:
-    MIX_WEIGHTS = [0.0] + [float(x.strip()) / 100.0 for x in mix_weights_input.split(",") if x.strip()]
-    MIX_WEIGHTS = sorted(set(MIX_WEIGHTS))
-except Exception:
-    MIX_WEIGHTS = [0.0, 0.2, 0.3]
-
-# ============================================================================
-# 4. Header
-# ============================================================================
-st.title("Crash-Managed US Momentum")
-st.caption(
-    "A dollar-neutral, low-beta US equity momentum strategy with volatility scaling and a crash indicator — "
-    "interactive backtest, based on the Kenneth R. French Data Library."
-)
-
-# ============================================================================
-# 5. Load data & run backtest
-# ============================================================================
-with st.spinner("Loading Kenneth R. French Data Library data…"):
-    try:
-        mom_m, mom_d, ff_m, ff_d, sources = load_all_data(end_date, weighting)
-    except Exception as e:
-        st.error(
-            "Could not download data from the Kenneth R. French Data Library. "
-            f"Details: {e}\n\nCheck your internet connection / that `pandas-datareader` or `requests` "
-            "can reach mba.tuck.dartmouth.edu, then click 'Run / refresh backtest' again."
-        )
-        st.stop()
-
-with st.expander("Data sources used"):
-    for k, v in sources.items():
-        st.write(f"**{k}**: {v}")
-    for name, df in [("Momentum deciles, monthly", mom_m), ("Momentum deciles, daily", mom_d),
-                      ("FF3 factors, monthly", ff_m), ("FF3 factors, daily", ff_d)]:
-        st.write(f"{name}: {str(df.index[0])[:10]} → {str(df.index[-1])[:10]} ({len(df):,} rows)")
-
-lo, hi = mom_m.columns[0], mom_m.columns[-1]
-wml_m = (mom_m[hi] - mom_m[lo]).rename("WML")
-wml_d = (mom_d[mom_d.columns[-1]] - mom_d[mom_d.columns[0]]).rename("WML")
-rf_m = ff_m["RF"]
-mkt_m = (ff_m["Mkt-RF"] + ff_m["RF"]).rename("Market")
-mkt_ex_m = ff_m["Mkt-RF"]
-mkt_ex_d = ff_d["Mkt-RF"].reindex(wml_d.index)
-
-sig = build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, vol_window, beta_window, bear_months)
-
-try:
-    start, end = pd.Period(start_date, "M"), pd.Period(end_date, "M")
-except Exception:
-    st.error("Start/end date must be in YYYY-MM-DD format.")
-    st.stop()
-end = min(end, wml_m.index[-1], mkt_m.index[-1])
-idx = wml_m.loc[start:end].index
-
-W = make_weights(sig, idx, SIGMA_TARGET, max_leverage)
-if not W.notna().all().all():
-    st.warning("Signals are missing at the start of the sample — choose a later start date (the first ~2 years "
-               "are needed to compute the risk forecast and bear-market indicator).")
-    W = W.dropna()
-    idx = W.index
-
-ex, tot, traded = backtest(W, wml_m, rf_m, 0.0, replacement=REPLACEMENT_RATE)
-ex_net, tot_net, _ = backtest(W, wml_m, rf_m, tc_base_bps, replacement=REPLACEMENT_RATE)
-ex["CI net"], tot["CI net"] = ex_net["CI"], tot_net["CI"]
-tot["Market"] = mkt_m.loc[idx]
-ex["Market"] = mkt_ex_m.loc[idx]
-tot["T-bills"] = rf_m.loc[idx]
-STRATS = ["CI net", "CI", "CVOL", "MOM", "Market"]
-W_unc = make_weights(sig, idx, SIGMA_TARGET, None)
-
-# ============================================================================
-# 6. At-a-glance metrics
-# ============================================================================
-st.subheader("1. The strategy at a glance")
-T1 = perf_table(tot, ex, STRATS)
-
-c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric("CI net — ann. return", f"{T1.loc['Ann. average return', 'CI net']:.2%}")
-c2.metric("CI net — volatility", f"{T1.loc['Ann. volatility', 'CI net']:.2%}")
-c3.metric("CI net — Sharpe ratio", f"{T1.loc['Sharpe ratio', 'CI net']:.2f}")
-c4.metric("CI net — beta", f"{T1.loc['Beta', 'CI net']:.2f}")
-c5.metric("CI net — max drawdown", f"{T1.loc['Max drawdown', 'CI net']:.1%}")
-
-st.caption(
-    f"Backtest sample: {idx[0]} to {idx[-1]} ({len(idx)} months, {len(idx)/12:.1f} years). "
-    f"Crash indicator on in {int(sig.loc[idx, 'crash'].sum())} months "
-    f"({sig.loc[idx, 'crash'].mean():.1%}). Momentum exposure of CI: average "
-    f"{W['CI'].abs().mean():.2f}, maximum {W['CI'].abs().max():.2f} "
-    f"(uncapped maximum would be {W_unc['CI'].abs().max():.2f}); "
-    f"gross equity exposure averaged {2*W['CI'].abs().mean():.0%}, maximum {2*W['CI'].abs().max():.0%}."
-)
-
-# ============================================================================
-# 7. Figure 1 — cumulative performance
-# ============================================================================
-st.subheader("2. Historical performance")
-
-
 def plot_cum(ax, data, title, log=False, series=None):
     for s in (series or STRATS):
         c = cum(data[s])
@@ -393,283 +447,466 @@ def plot_cum(ax, data, title, log=False, series=None):
     ax.set_ylabel("Value of $1 invested")
 
 
-fig1, ax1 = plt.subplots(figsize=(11, 5.5))
-plot_cum(ax1, tot.loc[idx], f"Figure 1 – Cumulative total return, {idx[0]} to {idx[-1]} (log scale)",
-         log=True, series=STRATS + ["T-bills"])
-ax1.legend(frameon=False, ncol=6, loc="upper left", fontsize=9)
-st.pyplot(fig1)
-plt.close(fig1)
-
-st.caption("Terminal value of $1: " +
-           ", ".join(f"{s}: ${float(cum(tot[s]).iloc[-1]):,.2f}" for s in STRATS + ["T-bills"]))
-
-st.markdown("**Table 1 — Performance measures**")
-st.caption(f"CI net: after {tc_base_bps} bps one-way trading costs on both legs; all other columns gross of costs.")
-st.dataframe(fmt_table(T1), use_container_width=True)
-st.download_button("⬇️ Download Table 1 (CSV)", T1.to_csv().encode(), "table1_performance.csv", "text/csv")
-
 # ============================================================================
-# 8. Figure 2 — crash periods
+# 5. Sidebar — the assumptions the user can change
 # ============================================================================
-st.subheader("3. Behaviour in crash periods")
-periods = [
-    ("1930-01", "1939-12", "Panel A: 1930s"),
-    ("2000-01", "2009-12", "Panel B: 2000s"),
-    (max("2019-01", str(idx[0])), str(idx[-1]), f"Panel C: 2019–{idx[-1]}"),
-]
-fig2, axes2 = plt.subplots(1, 3, figsize=(15, 4.2))
-for ax, (a, b, t) in zip(axes2, periods):
-    sub = tot.loc[a:b]
-    if len(sub) >= 2:
-        plot_cum(ax, sub, t)
-    else:
-        ax.set_title(t, fontsize=11, loc="left")
-        ax.text(0.5, 0.5, "No data in range", ha="center", va="center", transform=ax.transAxes)
-axes2[0].legend(frameon=False, fontsize=9)
-fig2.suptitle("Figure 2 – Cumulative total return during the main momentum-crash periods (each panel starts at 1)",
-              x=0.01, ha="left")
-st.pyplot(fig2)
-plt.close(fig2)
+if "reset" not in st.session_state:
+    st.session_state.reset = 0
 
-crash_rows = []
-for a, b, t in periods:
-    sub_tot, sub_ex = tot.loc[a:b], ex.loc[a:b]
-    if len(sub_tot) < 12:
-        continue
-    t_ = perf_table(sub_tot, sub_ex, ["CI net", "CI", "CVOL", "MOM"])
-    for s in ["CI net", "CI", "CVOL", "MOM"]:
-        crash_rows.append({"Period": t, "Strategy": s, "Cumulative return": t_.loc["Final value of $1", s] - 1,
-                            "Worst month": t_.loc["Worst month", s], "Max drawdown": t_.loc["Max drawdown", s],
-                            "Sharpe": t_.loc["Sharpe ratio", s]})
-T3 = pd.DataFrame(crash_rows).set_index(["Period", "Strategy"]) if crash_rows else pd.DataFrame()
-st.markdown("**Table 3 — Crash-period performance (gross)**")
-if not T3.empty:
-    st.dataframe(T3.style.format({"Cumulative return": "{:.1%}", "Worst month": "{:.1%}",
-                                   "Max drawdown": "{:.1%}", "Sharpe": "{:.2f}"}), use_container_width=True)
+st.sidebar.title("Assumptions")
+st.sidebar.caption("Every control re-runs the full backtest. The defaults are the notebook's.")
 
-# ============================================================================
-# 9. Figure 3 — exposure & volatility forecast
-# ============================================================================
-st.subheader("4. Allocation rule — exposure over time")
-fig3, axes3 = plt.subplots(2, 1, figsize=(11, 6), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
-t_axis = W.index.to_timestamp()
-on = sig.loc[idx, "crash"].values
-for a in axes3:
-    a.fill_between(t_axis, 0, 1, where=on, transform=a.get_xaxis_transform(), color=COLORS["CI"], alpha=0.15, lw=0, step="mid")
-axes3[0].plot(t_axis, W["CI"], color=COLORS["CI"], lw=1.1, label="CI weight")
-axes3[0].axhline(1, color="#666666", lw=0.8, ls="--", label="MOM weight = 1")
-axes3[0].axhline(0, color="#191919", lw=0.6)
-axes3[0].set_ylabel("Weight on WML")
-axes3[0].legend(frameon=False, loc="lower right", fontsize=9)
-axes3[0].set_title("Figure 3 – Exposure to momentum (shaded: crash indicator on)", loc="left", fontsize=11)
-axes3[1].plot(t_axis, sig.loc[idx, "sigma_hat"], color="#191919", lw=0.9)
-axes3[1].set_ylabel("Forecast WML vol (ann.)")
-for a in axes3:
-    style_axes(a)
-st.pyplot(fig3)
-plt.close(fig3)
+if st.sidebar.button("Reset to notebook defaults", use_container_width=True):
+    st.session_state.reset += 1
+    st.rerun()
+
+k = st.session_state.reset   # widget-key suffix: bumping it restores the defaults below
+
+st.sidebar.markdown("##### Trading costs — the headline assumption")
+tc_bps = st.sidebar.slider("One-way trading cost (bps, both legs)", 0, 100,
+                           NB["TC_BASE_BPS"], 1, key=f"tc{k}",
+                           help="Charged on all notional traded. The prospectus base case is 25 bps.")
+replacement = st.sidebar.slider("Share of each leg replaced at the monthly re-sort", 0.10, 1.00,
+                                NB["REPLACEMENT_RATE"], 0.05, key=f"rep{k}",
+                                help="Cannot be measured from the French data; the prospectus assumes 70%.")
+
+st.sidebar.markdown("##### Risk management")
+sigma_target = st.sidebar.slider("Target volatility (annualised)", 0.04, 0.24,
+                                 NB["SIGMA_TARGET"], 0.01, key=f"sig{k}", format="%.2f")
+cap = st.sidebar.slider("Cap on momentum exposure |w|", 0.5, 3.0,
+                        NB["MAX_LEVERAGE"], 0.1, key=f"cap{k}",
+                        help="|w| <= 1.5 means gross equity exposure of at most 300%.")
+
+st.sidebar.markdown("##### Signal estimation")
+WINDOWS = [42, 63, 84, 105, 126, 168, 210, 252]
+vol_window = st.sidebar.select_slider("Volatility-forecast window (trading days)", WINDOWS,
+                                      NB["VOL_WINDOW"], key=f"vw{k}")
+beta_window = st.sidebar.select_slider("Momentum-beta window (trading days)", WINDOWS,
+                                       NB["BETA_WINDOW"], key=f"bw{k}")
+bear_months = st.sidebar.select_slider("Bear-market look-back (months)", [6, 12, 18, 24, 30, 36],
+                                       NB["BEAR_MONTHS"], key=f"bm{k}")
+
+st.sidebar.markdown("##### Sample and universe")
+start_date = st.sidebar.text_input("Start date", NB["START_DATE"], key=f"sd{k}")
+end_date = st.sidebar.text_input("End date", NB["END_DATE"], key=f"ed{k}")
+weighting = st.sidebar.radio("Decile weighting", ["value", "equal"], 0, key=f"wt{k}",
+                             format_func=lambda x: "Value-weighted (prospectus)" if x == "value"
+                             else "Equal-weighted (robustness)")
+mix_txt = st.sidebar.text_input("CI weights for the portfolio-mix table (%)", "0, 20, 30", key=f"mx{k}")
+
+st.sidebar.markdown("---")
+if st.sidebar.button("Re-download data from source", use_container_width=True):
+    st.cache_data.clear()
+    st.rerun()
+
+try:
+    MIX = sorted(set([0.0] + [float(x) / 100 for x in mix_txt.split(",") if x.strip()]))
+except Exception:
+    MIX = [0.0, 0.2, 0.3]
+
+at_defaults = (
+    start_date == NB["START_DATE"] and end_date == NB["END_DATE"] and weighting == NB["WEIGHTING"]
+    and abs(sigma_target - NB["SIGMA_TARGET"]) < 1e-9 and vol_window == NB["VOL_WINDOW"]
+    and beta_window == NB["BETA_WINDOW"] and bear_months == NB["BEAR_MONTHS"]
+    and abs(cap - NB["MAX_LEVERAGE"]) < 1e-9 and tc_bps == NB["TC_BASE_BPS"]
+    and abs(replacement - NB["REPLACEMENT_RATE"]) < 1e-9
+)
 
 # ============================================================================
-# 10. Figure 4 — bar chart of key measures
+# 6. Header and pipeline run
 # ============================================================================
-st.subheader("5. Key performance measures")
-fig4, axes4 = plt.subplots(1, 4, figsize=(16, 3.6))
-for ax, m in zip(axes4, ["Ann. average return", "Ann. volatility", "Sharpe ratio", "Information ratio"]):
-    vals = T1.loc[m, STRATS]
-    bars = ax.bar(STRATS, vals.fillna(0), color=[COLORS[s] for s in STRATS], width=0.6)
-    for bx, v in zip(bars, vals):
-        if pd.notna(v):
-            ax.annotate(f"{v:.1%}" if m in PCT_ROWS else f"{v:.2f}", (bx.get_x() + bx.get_width() / 2, v),
-                        ha="center", va="bottom" if v >= 0 else "top", fontsize=9,
-                        xytext=(0, 2 if v >= 0 else -2), textcoords="offset points")
-    ax.set_title(m, fontsize=10, loc="left")
-    ax.axhline(0, color="#191919", lw=0.6)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="y", alpha=0.25, lw=0.6)
-fig4.suptitle(f"Figure 4 – Key performance measures (full sample; CI net after {tc_base_bps} bps costs, others gross)",
-              x=0.01, ha="left")
-st.pyplot(fig4)
-plt.close(fig4)
+st.title("Crash-Managed US Momentum")
+st.markdown(
+    "**A dollar-neutral, low-beta US equity momentum strategy with volatility scaling and a crash "
+    "indicator.** Companion app to the investor prospectus, 2270 Financial Modeling group assignment. "
+    "Change any assumption in the sidebar and every figure, table and benchmark comparison below is "
+    "recomputed with the notebook's own code."
+)
+
+try:
+    R = run_pipeline(start_date, end_date, weighting, sigma_target, vol_window,
+                     beta_window, bear_months, cap, tc_bps, replacement)
+except Exception as e:
+    st.error(
+        "**Could not build the backtest.** Most often this means the Kenneth R. French Data Library "
+        f"could not be reached from this machine.\n\n`{type(e).__name__}: {e}`\n\n"
+        "Try the *Re-download data from source* button, and check that the dates are in YYYY-MM-DD form."
+    )
+    st.stop()
+
+idx, sig, W, tot, ex = R["idx"], R["sig"], R["W"], R["tot"], R["ex"]
+T1 = R["T1"]
+
+if at_defaults:
+    st.success("Settings match the notebook, so the numbers below are the ones printed in the prospectus.")
+else:
+    st.warning("Settings differ from the notebook defaults, so these numbers will not match the "
+               "prospectus. Use *Reset to notebook defaults* in the sidebar to return.")
+
+tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    ["1 · Performance vs benchmark", "2 · Allocation rule", "3 · Costs & implementation",
+     "4 · Risks & robustness", "5 · Method & consistency"])
 
 # ============================================================================
-# 11. Figure 5 — drawdowns
+# TAB 1 — performance against the benchmark
 # ============================================================================
-st.subheader("6. Drawdowns")
-fig5, ax5 = plt.subplots(figsize=(11, 4))
-for s in STRATS:
-    w_ = cum(tot[s])
-    dd = w_ / w_.cummax() - 1
-    ax5.plot(dd.index.to_timestamp(how="end"), dd.values * 100, color=COLORS[s],
-              lw=1.2 if s != "Market" else 1.0, ls="-" if s != "Market" else "--",
-              label=f"{s} (max {dd.min():.0%})")
-ax5.set_title("Figure 5 – Drawdown from previous peak (%)", loc="left", fontsize=11)
-ax5.set_ylabel("Drawdown (%)")
-ax5.legend(frameon=False, ncol=4, loc="upper left", bbox_to_anchor=(0, -0.12), fontsize=9)
-style_axes(ax5)
-st.pyplot(fig5)
-plt.close(fig5)
+with tab1:
+    c = st.columns(6)
+    c[0].metric("Ann. return", f"{T1.loc['Ann. average return', 'CI net']:.2%}",
+                f"{T1.loc['Ann. average return', 'CI net'] - T1.loc['Ann. average return', 'Market']:+.2%} vs market")
+    c[1].metric("Volatility", f"{T1.loc['Ann. volatility', 'CI net']:.2%}",
+                f"{T1.loc['Ann. volatility', 'CI net'] - T1.loc['Ann. volatility', 'Market']:+.2%} vs market",
+                delta_color="inverse")
+    c[2].metric("Sharpe ratio", f"{T1.loc['Sharpe ratio', 'CI net']:.2f}",
+                f"{T1.loc['Sharpe ratio', 'CI net'] - T1.loc['Sharpe ratio', 'Market']:+.2f} vs market")
+    c[3].metric("Beta", f"{T1.loc['Beta', 'CI net']:.2f}")
+    c[4].metric("Max drawdown", f"{T1.loc['Max drawdown', 'CI net']:.1%}",
+                f"{T1.loc['Max drawdown', 'CI net'] - T1.loc['Max drawdown', 'Market']:+.1%} vs market")
+    c[5].metric("Break-even cost", f"{R['breakeven']} bps",
+                help="Highest one-way cost at which CI still beats the market's Sharpe ratio.")
+    st.caption(f"Offered product = **CI net**, after {tc_bps} bps per trade. "
+               f"Sample {idx[0]} to {idx[-1]} ({len(idx)} months, {len(idx)/12:.1f} years). "
+               "Benchmarks: US value-weighted equity market (primary) and one-month T-bills (cash hurdle).")
+
+    fig, ax = plt.subplots(figsize=(11, 5.2))
+    plot_cum(ax, tot.loc[idx],
+             f"Cumulative total return, {idx[0]} to {idx[-1]} (log scale; all series start at 1)",
+             log=True, series=STRATS + ["T-bills"])
+    ax.legend(frameon=False, ncol=6, loc="upper left", fontsize=9)
+    st.pyplot(fig)
+    plt.close(fig)
+    st.caption("Terminal value of $1 — " +
+               " · ".join(f"**{s}**: ${float(cum(tot[s]).iloc[-1]):,.2f}" for s in STRATS + ["T-bills"]))
+
+    st.markdown("#### Performance measures")
+    st.caption(f"CI net after {tc_bps} bps one-way costs on both legs; CI, CVOL and MOM gross of costs. "
+               "Alpha and beta from a CAPM regression of monthly excess returns on the market excess "
+               "return; alpha annualised, beta not annualised. Sharpe uses returns in excess of T-bills.")
+    st.dataframe(fmt_table(T1), use_container_width=True)
+    st.download_button("Download performance table (CSV)", T1.to_csv().encode(),
+                       "table1_performance.csv", "text/csv")
+
+    with st.expander("What each measure means for the target client"):
+        st.markdown(f"""
+- **Return** — after costs CI earned {T1.loc['Ann. average return','CI net']:.1%} a year against
+  {T1.loc['Ann. average return','Market']:.1%} for the market. The gap between the average return and the
+  CAGR ({T1.loc['CAGR','CI net']:.1%}) is compounding: for plain momentum the gap is wide
+  ({T1.loc['Ann. average return','MOM']:.1%} against {T1.loc['CAGR','MOM']:.1%}) because crashes
+  destroyed capital.
+- **Volatility** — {T1.loc['Ann. volatility','CI net']:.1%} a year, against
+  {T1.loc['Ann. volatility','Market']:.1%} for the market and {T1.loc['Ann. volatility','MOM']:.1%} for
+  plain momentum. It sits above the {sigma_target:.0%} target because the risk forecast reacts with a
+  delay to sudden jumps and because of the exposure cap.
+- **Sharpe ratio** — {T1.loc['Sharpe ratio','CI net']:.2f} after costs against
+  {T1.loc['Sharpe ratio','Market']:.2f} for the market. Gross, the steps of the rule build on each other:
+  {T1.loc['Sharpe ratio','MOM']:.2f} (MOM) → {T1.loc['Sharpe ratio','CVOL']:.2f} (CVOL) →
+  {T1.loc['Sharpe ratio','CI']:.2f} (CI).
+- **Beta** — {T1.loc['Beta','CI net']:.2f}: almost no linear relation to the market. This is *not*
+  independence from markets; factor, liquidity and short-squeeze risks remain, and market sensitivity
+  varies over time, as the crash indicator itself relies on.
+- **Alpha** — {T1.loc['Alpha (ann.)','CI net']:.1%} a year, t = {T1.loc['t(alpha)','CI net']:.1f}. This
+  largely reflects the momentum premium, which a single-factor CAPM cannot separate out.
+- **Information ratio** — {T1.loc['Information ratio','CI net']:.2f} per unit of non-market risk, but only
+  {T1.loc['Information ratio vs market','CI net']:.2f} measured directly against the market: CI deviates
+  strongly from the index in both directions, so it is not a substitute for equity exposure.
+- **Tail risk** — skewness {T1.loc['Skewness','CI net']:.2f} and excess kurtosis
+  {T1.loc['Excess kurtosis','CI net']:.2f}, against {T1.loc['Skewness','MOM']:.2f} and
+  {T1.loc['Excess kurtosis','MOM']:.2f} for plain momentum. The worst month was
+  {T1.loc['Worst month','CI net']:.1%} instead of {T1.loc['Worst month','MOM']:.1%}.
+""")
+
+    st.markdown("#### Stability over time")
+    st.dataframe(R["T2"].style.format({"Ann. return": "{:.2%}", "Volatility": "{:.2%}",
+                                       "Sharpe": "{:.2f}", "Alpha": "{:.2%}", "Beta": "{:.2f}"}),
+                 use_container_width=True)
+
+    st.markdown("#### Value inside an equity portfolio")
+    div_rows = {}
+    for label, (a, b) in {"Full sample": (str(idx[0]), str(idx[-1])),
+                          "2000–latest": ("2000-01", str(idx[-1]))}.items():
+        sub = tot.loc[a:b]
+        if len(sub) < 12:
+            continue
+        tt = pd.DataFrame(index=sub.index)
+        for wci in MIX:
+            nm = "100% Market" if wci == 0 else f"{1-wci:.0%} Market / {wci:.0%} CI"
+            tt[nm] = (1 - wci) * sub["Market"] + wci * sub["CI net"]
+        tt["Market"] = sub["Market"]
+        ee = tt.sub(R["rf_m"].loc[tt.index], axis=0)
+        p = perf_table(tt, ee, [c_ for c_ in tt.columns if c_ != "Market"])
+        for c_ in p.columns:
+            div_rows[(label, c_)] = p[c_][["Ann. average return", "Ann. volatility", "Sharpe ratio",
+                                           "Beta", "Max drawdown"]]
+    T9 = pd.DataFrame(div_rows).T
+    st.caption("Monthly rebalanced mixes of the market and CI net. Correlation of monthly CI net and "
+               f"market returns: **{tot[['CI net', 'Market']].corr().iloc[0, 1]:.2f}**. "
+               "These are illustrative test allocations, not recommended weights.")
+    st.dataframe(T9.style.format({"Ann. average return": "{:.2%}", "Ann. volatility": "{:.2%}",
+                                  "Sharpe ratio": "{:.2f}", "Beta": "{:.2f}", "Max drawdown": "{:.1%}"}),
+                 use_container_width=True)
 
 # ============================================================================
-# 12. Table 2 — sub-period performance
+# TAB 2 — the allocation rule
 # ============================================================================
-st.subheader("7. Stability over time")
-subs = [("Full sample", str(idx[0]), str(idx[-1])), ("1929–1969", str(idx[0]), "1969-12"),
-        ("1970–1999", "1970-01", "1999-12"), ("2000–latest", "2000-01", str(idx[-1])),
-        ("Last 10 years", str(idx[-1] - 119), str(idx[-1]))]
-rows = []
-for name, a, b in subs:
-    sub = tot.loc[a:b]
-    if len(sub) < 12:
-        continue
-    t_ = perf_table(sub, ex.loc[a:b], STRATS)
-    for s in STRATS:
-        rows.append({"Period": name, "Strategy": s, "Months": len(sub),
-                     "Ann. return": t_.loc["Ann. average return", s], "Volatility": t_.loc["Ann. volatility", s],
-                     "Sharpe": t_.loc["Sharpe ratio", s], "Beta": t_.loc["Beta", s]})
-T2 = pd.DataFrame(rows).set_index(["Period", "Strategy"])
-st.dataframe(T2.style.format({"Ann. return": "{:.2%}", "Volatility": "{:.2%}", "Sharpe": "{:.2f}", "Beta": "{:.2f}"}),
-             use_container_width=True)
-st.download_button("⬇️ Download Table 2 (CSV)", T2.to_csv().encode(), "table2_subperiods.csv", "text/csv")
+with tab2:
+    st.markdown(f"""
+At the start of every month *t* the strategy sets its exposure **w** to the winners-minus-losers return
+(WML) using only data up to the last trading day of month *t−1*:
 
-# ============================================================================
-# 13. Table 4 — ten worst MOM months
-# ============================================================================
-st.subheader("8. The ten worst plain-momentum months")
-worst = tot.loc[idx, "MOM"].nsmallest(10).index
-T4 = pd.DataFrame({
-    "MOM": tot.loc[worst, "MOM"], "CVOL": tot.loc[worst, "CVOL"], "CI": tot.loc[worst, "CI"],
-    "CI net": tot.loc[worst, "CI net"], "Market (t)": mkt_m.loc[worst],
-    "CI on": sig.loc[worst, "crash"], "CI weight": W.loc[worst, "CI"],
-})
-st.dataframe(T4.style.format({c: "{:.1%}" for c in ["MOM", "CVOL", "CI", "CI net", "Market (t)"]} |
-                              {"CI weight": "{:.2f}"}), use_container_width=True)
+1. **Forecast risk** — estimate the volatility of WML from its last {vol_window} daily returns.
+2. **Scale and cap** — set w = {sigma_target:.0%} ÷ forecast volatility, capped at {cap:.1f}.
+   This step on its own is the constant-volatility strategy **CVOL**.
+3. **Reverse in crash states** — if the market fell over the past {bear_months} months, rose last month,
+   and the momentum beta is negative, the position is reversed (w = −{sigma_target:.0%} ÷ σ̂).
+   This is the crash-indicator strategy **CI**, the offered product.
 
-# ============================================================================
-# 14. Table 5 — cost sensitivity
-# ============================================================================
-st.subheader("9. Sensitivity to trading costs")
-TC_BPS_GRID = sorted(set([0, 10, 25, 50, tc_base_bps]))
-cost_rows = []
-for c in TC_BPS_GRID:
-    ex_c, tot_c, tr = backtest(W, wml_m, rf_m, c, replacement=REPLACEMENT_RATE)
-    t_ = perf_table(pd.concat([tot_c, tot["Market"]], axis=1), pd.concat([ex_c, ex["Market"]], axis=1),
-                    ["CI", "CVOL", "MOM"])
-    for s in ["CI", "CVOL", "MOM"]:
-        cost_rows.append({"Cost (bps, one-way)": c, "Strategy": s,
-                           "Avg. monthly turnover (both legs)": tr[s].mean(),
-                           "Ann. return": t_.loc["Ann. average return", s], "Sharpe": t_.loc["Sharpe ratio", s],
-                           "Final value of $1": t_.loc["Final value of $1", s]})
-T5 = pd.DataFrame(cost_rows).set_index(["Cost (bps, one-way)", "Strategy"])
+The investor's monthly return is the T-bill rate **plus** w × WML, minus trading costs.
+""")
+    m = st.columns(5)
+    m[0].metric("Crash indicator on", f"{int(sig.loc[idx, 'crash'].sum())} months",
+                f"{sig.loc[idx, 'crash'].mean():.1%} of sample")
+    m[1].metric("Average |w|", f"{W['CI'].abs().mean():.2f}")
+    m[2].metric("Months at the cap", f"{int((W['CI'].abs() >= cap - 1e-9).sum())}")
+    m[3].metric("Avg. gross exposure", f"{2*W['CI'].abs().mean():.0%}")
+    m[4].metric("Max gross exposure", f"{2*W['CI'].abs().max():.0%}",
+                f"uncapped would be {2*R['W_unc']['CI'].abs().max():.0%}")
 
-mkt_sr = T1.loc["Sharpe ratio", "Market"]
-grid = np.arange(0, 101)
-sr_ci = []
-for c in grid:
-    e_, _, _ = backtest(W, wml_m, rf_m, c, replacement=REPLACEMENT_RATE)
-    sr_ci.append(e_["CI"].mean() / e_["CI"].std() * np.sqrt(12))
-above = grid[np.array(sr_ci) > mkt_sr]
-be = above.max() if len(above) else 0
-st.write(f"Market Sharpe ratio (no costs charged): **{mkt_sr:.2f}**. "
-         f"Break-even one-way cost for CI vs market Sharpe ratio: about **{be} bps**.")
-st.dataframe(T5.style.format({"Avg. monthly turnover (both legs)": "{:.2f}", "Ann. return": "{:.2%}",
-                               "Sharpe": "{:.2f}", "Final value of $1": "{:,.0f}"}), use_container_width=True)
+    fig, axes = plt.subplots(2, 1, figsize=(11, 6), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
+    t_axis = W.index.to_timestamp()
+    on = sig.loc[idx, "crash"].values
+    for a in axes:
+        a.fill_between(t_axis, 0, 1, where=on, transform=a.get_xaxis_transform(),
+                       color=COLORS["CI"], alpha=0.15, lw=0, step="mid")
+    axes[0].plot(t_axis, W["CI"], color=COLORS["CI"], lw=1.1,
+                 label="CI weight (= CVOL weight, sign reversed while the crash indicator is on)")
+    axes[0].axhline(1, color="#666666", lw=0.8, ls="--", label="MOM weight = 1")
+    axes[0].axhline(0, color="#191919", lw=0.6)
+    axes[0].set_ylabel("Weight on WML")
+    axes[0].legend(frameon=False, loc="lower right", fontsize=9)
+    axes[0].set_title("Exposure to momentum (shaded: crash indicator on)", loc="left", fontsize=11)
+    axes[1].plot(t_axis, sig.loc[idx, "sigma_hat"], color="#191919", lw=0.9)
+    axes[1].set_ylabel("Forecast WML vol (ann.)")
+    for a in axes:
+        style_axes(a)
+    st.pyplot(fig)
+    plt.close(fig)
 
-# ============================================================================
-# 15. Table 6 — leverage cap sensitivity
-# ============================================================================
-st.subheader("10. Effect of the leverage cap")
-rob = {}
-for cap in sorted(set([None, 2.0, max_leverage, 1.0, 0.5]), key=lambda x: (x is None, x)):
-    Wc = make_weights(sig, idx, SIGMA_TARGET, cap)[["CVOL", "CI"]]
-    e_, t_, _ = backtest(Wc, wml_m, rf_m, replacement=REPLACEMENT_RATE)
-    e_["Market"], t_["Market"] = ex["Market"], tot["Market"]
-    p = perf_table(t_, e_, ["CI", "CVOL"])
-    for s in ["CI", "CVOL"]:
-        row = p[s][["Ann. average return", "Ann. volatility", "Sharpe ratio", "Beta", "Max drawdown"]].copy()
-        row["Max gross exposure"] = 2 * Wc[s].abs().max()
-        label = "uncapped" if cap is None else f"|w| ≤ {cap}" + (" (selected)" if cap == max_leverage else "")
-        rob[(label, s)] = row
-T6 = pd.DataFrame(rob).T
-st.dataframe(T6.style.format({"Ann. average return": "{:.2%}", "Ann. volatility": "{:.2%}", "Sharpe ratio": "{:.3f}",
-                               "Beta": "{:.2f}", "Max drawdown": "{:.1%}", "Max gross exposure": "{:.0%}"}),
-             use_container_width=True)
+    st.markdown("#### Point-in-time check: the last eight decisions")
+    st.caption("Each row shows the month being traded next to the month the information came from. "
+               "The one-month gap is what rules out look-ahead bias.")
+    tail = idx[-8:]
+    recent = pd.DataFrame({
+        "Signals observed at end of": [str(p - 1) for p in tail],
+        "sigma_hat (ann.)": sig.loc[tail, "sigma_hat"].values,
+        "beta_MOM": sig.loc[tail, "beta_mom"].values,
+        "Market return, prior 2Y": sig.loc[tail, "mkt_2y"].values,
+        "Crash indicator": np.where(sig.loc[tail, "crash"].values, "ON", "off"),
+        "Weight applied in": [str(p) for p in tail],
+        "w (CI)": W.loc[tail, "CI"].values,
+        "Realised WML that month": R["wml_m"].loc[tail].values,
+    }, index=[str(p) for p in tail])
+    st.dataframe(recent.style.format({"sigma_hat (ann.)": "{:.1%}", "beta_MOM": "{:.2f}",
+                                      "Market return, prior 2Y": "{:.1%}", "w (CI)": "{:.2f}",
+                                      "Realised WML that month": "{:.2%}"}), use_container_width=True)
 
-# ============================================================================
-# 16. Table 9 — diversification mixes
-# ============================================================================
-st.subheader("11. Diversification: CI as a satellite allocation")
-div_rows = {}
-for label, (a, b) in {"Full sample": (str(idx[0]), str(idx[-1])), "2000–latest": ("2000-01", str(idx[-1]))}.items():
-    sub = tot.loc[a:b]
-    if len(sub) < 12:
-        continue
-    tt = pd.DataFrame(index=sub.index)
-    for wci in MIX_WEIGHTS:
-        name = "100% Market" if wci == 0 else f"{1-wci:.0%} Market / {wci:.0%} CI"
-        tt[name] = (1 - wci) * sub["Market"] + wci * sub["CI net"]
-    tt["Market"] = sub["Market"]
-    ee = tt.sub(rf_m.loc[tt.index], axis=0)
-    p = perf_table(tt, ee, [c for c in tt.columns if c != "Market"])
-    for c in p.columns:
-        div_rows[(label, c)] = p[c][["Ann. average return", "Ann. volatility", "Sharpe ratio", "Beta", "Max drawdown"]]
-T9 = pd.DataFrame(div_rows).T
-corr = tot[["CI net", "Market"]].corr().iloc[0, 1]
-st.write(f"Correlation of monthly CI (net) and market returns: **{corr:.2f}**")
-st.dataframe(T9.style.format({"Ann. average return": "{:.2%}", "Ann. volatility": "{:.2%}", "Sharpe ratio": "{:.2f}",
-                               "Beta": "{:.2f}", "Max drawdown": "{:.1%}"}), use_container_width=True)
-
-# ============================================================================
-# 17. Table 7 — value vs equal weighted robustness (optional, heavier)
-# ============================================================================
-with st.expander("12. Robustness: value- vs equal-weighted deciles (reloads data, slower)"):
-    if st.button("Run value- vs equal-weighted comparison"):
-        rob_w = {}
-        with st.spinner("Downloading value- and equal-weighted decile data…"):
-            for name, b in [("Value-weighted", 0), ("Equal-weighted", 1)]:
-                mm, _s1 = _load("mom_m", end_date, b)
-                md_, _s2 = _load("mom_d", end_date, b)
-                wm = mm[mm.columns[-1]] - mm[mm.columns[0]]
-                wd = md_[md_.columns[-1]] - md_[md_.columns[0]]
-                sg = build_signals(wd, wm, mkt_m, mkt_ex_d, vol_window, beta_window, bear_months)
-                Wb = make_weights(sg, idx, SIGMA_TARGET, max_leverage)
-                e_, t_, _ = backtest(Wb, wm, rf_m, replacement=REPLACEMENT_RATE)
-                e_["Market"], t_["Market"] = ex["Market"], tot["Market"]
-                p = perf_table(t_, e_, ["CI", "CVOL", "MOM"])
-                for s in ["CI", "CVOL", "MOM"]:
-                    rob_w[(name, s)] = p[s][["Ann. average return", "Ann. volatility", "Sharpe ratio", "Beta",
-                                              "Worst month", "Max drawdown"]]
-        T7 = pd.DataFrame(rob_w).T
-        st.dataframe(T7.style.format({"Ann. average return": "{:.2%}", "Ann. volatility": "{:.2%}",
-                                       "Sharpe ratio": "{:.2f}", "Beta": "{:.2f}", "Worst month": "{:.1%}",
-                                       "Max drawdown": "{:.1%}"}), use_container_width=True)
-
-# ============================================================================
-# 18. Holdings snapshot
-# ============================================================================
-with st.expander("13. Current holdings snapshot"):
+    st.markdown("#### What the portfolio holds")
     try:
         n_firms, avg_size = load_holdings(end_date)
         last = n_firms.index[-1]
+        lo_, hi_ = R["lo"], R["hi"]
         H = pd.DataFrame({
-            "Firms (latest month)": n_firms.loc[last, [lo, hi]],
-            "Avg. firms 2000–latest": n_firms.loc["2000-01":, [lo, hi]].mean(),
-            "Avg. market cap, USD bn (latest)": avg_size.loc[last, [lo, hi]] / 1000,
-        }, index=[lo, hi]).rename(index={lo: "Short leg (Lo PRIOR)", hi: "Long leg (Hi PRIOR)"})
-        st.write(f"Holdings in {last}: {int(n_firms.loc[last].sum()):,} firms across all ten deciles; "
-                 f"{int(n_firms.loc[last, [lo, hi]].sum()):,} in the two legs of the strategy")
+            "Firms (latest month)": n_firms.loc[last, [hi_, lo_]],
+            "Avg. firms 2000–latest": n_firms.loc["2000-01":, [hi_, lo_]].mean(),
+            "Avg. market cap, USD bn": avg_size.loc[last, [hi_, lo_]] / 1000,
+        }, index=[hi_, lo_]).rename(index={hi_: "Long: past winners (top decile)",
+                                           lo_: "Short: past losers (bottom decile)"})
+        st.caption(f"Holdings in {last}: {int(n_firms.loc[last].sum()):,} firms across all ten deciles, "
+                   f"{int(n_firms.loc[last, [lo_, hi_]].sum()):,} of them in the two legs of the strategy.")
         st.dataframe(H.round(1), use_container_width=True)
-    except Exception as e:
-        st.info(f"Holdings data unavailable: {e}")
+    except Exception as err:
+        st.info(f"Holdings data unavailable: {err}")
 
 # ============================================================================
-# 19. Full monthly backtest download
+# TAB 3 — costs and implementation
 # ============================================================================
-st.subheader("Download full backtest")
-monthly = pd.concat([W.add_prefix("w_"), sig.loc[idx], tot.add_prefix("ret_")], axis=1)
-st.download_button("⬇️ Download monthly backtest (CSV)", monthly.to_csv().encode(),
-                    "monthly_backtest.csv", "text/csv")
+with tab3:
+    st.markdown(f"""
+Trading costs decide whether the strategy is worthwhile, which is why they are the headline control.
+Costs are charged on all notional traded in both legs, assuming **{replacement:.0%}** of each leg is
+sold and replaced at the monthly re-sort. Management fees, stock-borrowing fees and market impact are
+**not** modelled and would lower returns further.
+""")
+    c = st.columns(4)
+    c[0].metric("CI monthly turnover", f"{R['traded']['CI'].mean():.2f}x",
+                help="Notional traded per unit of capital, counting both legs.")
+    c[1].metric("MOM monthly turnover", f"{R['traded']['MOM'].mean():.2f}x")
+    c[2].metric("Cost drag at this setting",
+                f"{T1.loc['Ann. average return', 'CI'] - T1.loc['Ann. average return', 'CI net']:.2%} p.a.")
+    c[3].metric("Break-even one-way cost", f"{R['breakeven']} bps",
+                help=f"Above this, CI's Sharpe ratio falls below the market's ({R['mkt_sr']:.2f}).")
 
+    st.markdown("#### Sensitivity to the trading-cost assumption")
+    st.dataframe(R["T5"].style.format({"Avg. monthly turnover (both legs)": "{:.2f}",
+                                       "Ann. return": "{:.2%}", "Sharpe": "{:.2f}",
+                                       "Alpha": "{:.2%}", "Final value of $1": "{:,.0f}"}),
+                 use_container_width=True)
+    st.caption(f"The market is not charged costs (Sharpe ratio {R['mkt_sr']:.2f}).")
+
+    st.markdown("#### Sensitivity to the replacement assumption")
+    st.caption("The replacement rate cannot be measured from the French data, so it is tested rather "
+               "than estimated.")
+    st.dataframe(R["T5b"].style.format({"CI turnover": "{:.2f}", "CI ann. return": "{:.2%}",
+                                        "CI Sharpe": "{:.2f}"}), use_container_width=True)
+
+    st.markdown("#### Effect of the leverage cap")
+    st.dataframe(R["T6"].style.format({"Ann. average return": "{:.2%}", "Ann. volatility": "{:.2%}",
+                                       "Sharpe ratio": "{:.3f}", "Alpha (ann.)": "{:.2%}",
+                                       "Beta": "{:.2f}", "Information ratio": "{:.2f}",
+                                       "Max drawdown": "{:.1%}", "Max gross exposure": "{:.0%}"}),
+                 use_container_width=True)
+    st.caption("Gross of costs. The cap is a product rule: it limits gross exposure at almost no cost "
+               "in gross Sharpe ratio.")
+
+# ============================================================================
+# TAB 4 — risks and robustness
+# ============================================================================
+with tab4:
+    st.markdown("#### Drawdowns")
+    fig, ax = plt.subplots(figsize=(11, 4))
+    for s in STRATS:
+        w_ = cum(tot[s])
+        dd = w_ / w_.cummax() - 1
+        ax.plot(dd.index.to_timestamp(how="end"), dd.values * 100, color=COLORS[s],
+                lw=1.2 if s != "Market" else 1.0, ls="-" if s != "Market" else "--",
+                label=f"{s} (max {dd.min():.0%})")
+    ax.set_title("Drawdown from previous peak (%)", loc="left", fontsize=11)
+    ax.set_ylabel("Drawdown (%)")
+    ax.legend(frameon=False, ncol=5, loc="upper left", bbox_to_anchor=(0, -0.12), fontsize=9)
+    style_axes(ax)
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.markdown("#### Behaviour in the main momentum-crash periods")
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.2))
+    for a, (p0, p1, t) in zip(axes, R["periods"]):
+        sub = tot.loc[p0:p1]
+        if len(sub) >= 2:
+            plot_cum(a, sub, t)
+        else:
+            a.set_title(t, fontsize=11, loc="left")
+            a.text(0.5, 0.5, "No data in range", ha="center", va="center", transform=a.transAxes)
+    axes[0].legend(frameon=False, fontsize=9)
+    fig.suptitle("Each panel starts at 1", x=0.01, ha="left")
+    st.pyplot(fig)
+    plt.close(fig)
+
+    if not R["T3"].empty:
+        st.dataframe(R["T3"].style.format({"Cumulative return": "{:.1%}", "Worst month": "{:.1%}",
+                                           "Max drawdown": "{:.1%}", "Skewness": "{:.2f}",
+                                           "Excess kurtosis": "{:.2f}", "Sharpe": "{:.2f}"}),
+                     use_container_width=True)
+
+    st.markdown("#### The ten worst months of plain momentum")
+    st.caption("What the rule did in each month: volatility scaling cuts the exposure, and the "
+               "indicator reverses it when all three conditions hold.")
+    st.dataframe(R["T4"].style.format(
+        {c_: "{:.1%}" for c_ in ["MOM", "CVOL", "CI", "CI net", "Market (t)", "Market 2Y (t-1)"]} |
+        {"beta_MOM (t-1)": "{:.2f}", "sigma_hat (t-1)": "{:.2f}",
+         "CVOL weight": "{:.2f}", "CI weight": "{:.2f}"}), use_container_width=True)
+
+    st.markdown("#### Main risks and limitations")
+    st.markdown(f"""
+- **Decay of the premium.** The main risk: since 2000 the standalone after-cost Sharpe ratio has been
+  below the market's. If the momentum premium keeps shrinking, the strategy may only reduce risk
+  without adding return.
+- **Remaining crash risk.** The rule reduces but does not remove crash risk: the worst month was
+  {T1.loc['Worst month','CI net']:.1%} and the maximum drawdown {T1.loc['Max drawdown','CI net']:.1%}
+  after costs. The indicator can miss the first month of a rebound and can give false signals.
+- **Look-ahead and data snooping.** All signals use data up to the previous month only (see the
+  point-in-time table in tab 2) and the parameters come from the literature rather than being tuned
+  here. But the crash indicator was designed by researchers who already knew the 1932 and 2009
+  crashes, so the backtest is not fully out-of-sample and the alpha t-statistic overstates the certainty.
+- **Survivorship bias.** Largely mitigated: the portfolios are built from CRSP, which keeps delisted
+  firms and their delisting returns, so each date contains every eligible stock rather than only
+  today's survivors.
+- **Concentration.** The portfolio holds about 1,150 stocks, but its return depends on a single factor,
+  and winners and losers can cluster in a few industries, which the French data do not show.
+- **Weighting and implementation.** Switch the sidebar to equal-weighted deciles to see that the
+  protection relies on large, liquid stocks. The decile returns are paper portfolios: small losers can
+  be costly to borrow or be recalled, and the daily portfolios used for the risk forecast are formed on
+  a slightly different window.
+- **Relative performance.** Because CI is not tied to the market, it can lag strongly rising equity
+  markets for long periods, as it has over the last ten years.
+""")
+
+# ============================================================================
+# TAB 5 — method, data and consistency with the notebook
+# ============================================================================
+with tab5:
+    st.markdown("#### Data")
+    for name, src in R["sources"].items():
+        st.write(f"- **{name}** — retrieved via {src}")
+    st.caption(
+        "Source: Kenneth R. French Data Library, Tuck School of Business, Dartmouth College, retrieved "
+        "through an API each time the app runs. Returns converted from percent to decimals and "
+        "missing-value codes removed; decile returns include dividends. Daily returns are used only for "
+        "the risk forecast and the momentum beta. Annualisation: means x 12, standard deviations x "
+        "sqrt(12). The Sharpe ratio uses returns in excess of the one-month T-bill. Alpha and beta come "
+        "from a CAPM regression of monthly excess returns on the market excess return; alpha is "
+        "annualised, beta is not."
+    )
+
+    st.markdown("#### Consistency with the notebook and prospectus")
+    if at_defaults:
+        rows = []
+        for (measure, strat), target in PROSPECTUS.items():
+            live = float(T1.loc[measure, strat])
+            tol = 0.0005 if measure in PCT_ROWS else 0.005
+            rows.append({"Measure": measure, "Strategy": strat, "Prospectus": target,
+                         "This app": live, "Difference": live - target,
+                         "Match": "yes" if abs(live - target) <= tol else "CHECK"})
+        chk = pd.DataFrame(rows)
+        n_ok = int((chk["Match"] == "yes").sum())
+        if n_ok == len(chk):
+            st.success(f"All {len(chk)} headline numbers reproduce the prospectus.")
+        else:
+            st.warning(f"{n_ok} of {len(chk)} headline numbers match within tolerance. A mismatch "
+                       "usually means the French library has published a newer month than the "
+                       "prospectus end date.")
+        st.dataframe(chk.style.format({"Prospectus": "{:.4f}", "This app": "{:.4f}",
+                                       "Difference": "{:+.4f}"}),
+                     use_container_width=True, hide_index=True)
+    else:
+        st.info("The consistency check runs only at the notebook's default settings. "
+                "Use *Reset to notebook defaults* in the sidebar.")
+
+    if not R["T8"].empty:
+        st.markdown("#### Replication of the source thesis")
+        st.caption("Uncapped weights, 1929-02 to 2025-06, gross of costs: the sample and specification "
+                   "of Mellenthin (2025), used as an independent check on this implementation.")
+        st.dataframe(R["T8"].round(2), use_container_width=True)
+
+    st.markdown("#### Downloads")
+    d = st.columns(4)
+    monthly = pd.concat([W.add_prefix("w_"), sig.loc[idx], tot.add_prefix("ret_")], axis=1)
+    d[0].download_button("Monthly backtest", monthly.to_csv().encode(), "monthly_backtest.csv", "text/csv")
+    d[1].download_button("Performance table", T1.to_csv().encode(), "table1_performance.csv", "text/csv")
+    d[2].download_button("Sub-periods", R["T2"].to_csv().encode(), "table2_subperiods.csv", "text/csv")
+    d[3].download_button("Cost sensitivity", R["T5"].to_csv().encode(), "table5_costs.csv", "text/csv")
+
+    st.markdown("#### References")
+    st.markdown("""
+- Barroso, P., & Santa-Clara, P. (2015). Momentum has its moments. *Journal of Financial Economics*, 116(1), 111–120.
+- Dierkes, M., & Krupski, J. (2022). Isolating momentum crashes. *Journal of Empirical Finance*, 66, 1–22.
+- Jegadeesh, N., & Titman, S. (1993). Returns to buying winners and selling losers. *The Journal of Finance*, 48(1), 65–91.
+- Mellenthin, T. (2025). *The momentum strategy and its crashes*. Bachelor's thesis, Goethe University Frankfurt.
+- French, K. R. (2026). *Data Library*. Tuck School of Business, Dartmouth College.
+""")
+
+st.divider()
 st.caption(
-    "All results are hypothetical backtests, not the record of an actual fund. Past performance is not a "
-    "reliable indicator of future results. Source: Kenneth R. French Data Library, Tuck School of Business."
+    "All results are hypothetical backtests, not the record of an actual fund. Results for CI net are "
+    "after assumed trading costs but before management fees, stock-borrowing fees and market impact. "
+    "Past performance is not a reliable indicator of future results. Built for 2270 Financial Modeling; "
+    "the calculations are those of Group_S_Momentum_Strategy_Final.ipynb."
 )
