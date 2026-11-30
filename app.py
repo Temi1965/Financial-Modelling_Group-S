@@ -121,8 +121,11 @@ def load_data(weighting):
 # =====================================================================================
 # 2. Strategy functions (same as the notebook, with parameters passed in)
 # =====================================================================================
+@st.cache_data(show_spinner=False)
 def build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, vol_window, beta_window, bear_months):
-    """All signals for month t, computed from data up to the end of month t-1."""
+    """All signals for month t, computed from data up to the end of month t-1.
+    The result has one extra row after the last data month: the signal for NEXT month,
+    which is already known today (used for the 'Position for next month' card)."""
     mkt_ex = mkt_ex_d.reindex(wml_d.index)
     var_d = (wml_d ** 2).rolling(vol_window).sum() * 21 / vol_window          # monthly variance forecast
     beta_d = wml_d.rolling(beta_window).cov(mkt_ex) / mkt_ex.rolling(beta_window).var()
@@ -136,10 +139,11 @@ def build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, vol_window, beta_window, bear_m
     bear = mkt_2y < 0
     rebound = bear & (mkt_m > 0)
     crash = rebound & (beta_mom.reindex(mkt_m.index) < 0)
-    sig = pd.DataFrame({                                                        # shift(1): known at end of t-1
-        "sigma_hat": sigma_ann.shift(1), "beta_mom": beta_mom.shift(1), "mkt_2y": mkt_2y.shift(1),
-        "bear": bear.shift(1), "rebound": rebound.shift(1), "crash": crash.shift(1),
-    }).reindex(wml_m.index)
+    raw = pd.DataFrame({"sigma_hat": sigma_ann, "beta_mom": beta_mom, "mkt_2y": mkt_2y,
+                        "bear": bear, "rebound": rebound, "crash": crash})
+    raw.index = raw.index + 1                                                   # known at end of t-1 -> used in t
+    full_idx = wml_m.index.append(pd.PeriodIndex([wml_m.index[-1] + 1], freq="M"))
+    sig = raw.reindex(full_idx)
     sig[["bear", "rebound", "crash"]] = (
         sig[["bear", "rebound", "crash"]].astype("boolean").fillna(False).astype(bool)
     )
@@ -213,6 +217,40 @@ def perf_table(tot, ex, cols):
     return pd.DataFrame(rows)
 
 
+def crash_spans(flags):
+    """Turn a monthly boolean series into (first month, last month) runs of consecutive True values."""
+    spans, start, prev = [], None, None
+    for p, f in flags.items():
+        if f and start is None:
+            start = p
+        if not f and start is not None:
+            spans.append((start, prev))
+            start = None
+        prev = p
+    if start is not None:
+        spans.append((start, prev))
+    return spans
+
+
+def sharpe_vs_cost(gross_ex, traded, grid_bps):
+    """Annualised Sharpe ratio for every cost level at once (cost enters linearly: ex = gross - traded * c)."""
+    g, k = gross_ex.values[:, None], traded.values[:, None]
+    e = g - k * np.asarray(grid_bps)[None, :] / 1e4
+    return e.mean(axis=0) / e.std(axis=0, ddof=1) * np.sqrt(12)
+
+
+def break_even(grid_bps, sharpe, target):
+    """Cost (bps) where the Sharpe curve falls to `target`, interpolated. None: never above; inf: always above."""
+    above = np.asarray(sharpe) > target
+    if not above[0]:
+        return None
+    if above.all():
+        return np.inf
+    j = int(np.argmin(above))                                    # first grid point at or below target
+    x0, x1, y0, y1 = grid_bps[j - 1], grid_bps[j], sharpe[j - 1], sharpe[j]
+    return x0 + (y0 - target) * (x1 - x0) / (y0 - y1)
+
+
 PCT_ROWS = ["Ann. average return", "CAGR", "Ann. volatility", "Alpha (ann.)", "Worst month", "Best month",
             "Max drawdown", "Cumulative return"]
 
@@ -278,15 +316,15 @@ def svg_img(svg, height):
 
 
 # Design tokens: one ink colour, one accent (the product, CI), muted hues for the comparison series.
-INK, MUTED, HAIRLINE, SURFACE = "#111827", "#6B7280", "#E5E7EB", "#F7F8FA"
-ACCENT = "#1D3A6E"                                    # CI, the product
-SERIES = {"CI": ACCENT, "CVOL": "#B7652B", "MOM": "#2F7F73", "Market": "#7C8592"}
+INK, MUTED, HAIRLINE, SURFACE = "#E6E9EF", "#9AA4B2", "#262D38", "#12161D"
+ACCENT = "#7FA7E8"                                    # CI, the product
+SERIES = {"CI": ACCENT, "CVOL": "#E0995E", "MOM": "#4FB3A3", "Market": "#8B95A3"}
 FONT = "'IBM Plex Sans', -apple-system, 'Segoe UI', Roboto, sans-serif"
 
 LOGO_SVG = ("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-<path d="M32 4 L55 12.5 V30 C55 44.5 45.5 55 32 60 C18.5 55 9 44.5 9 30 V12.5 Z" fill="#1D3A6E"/>
-<polyline points="18,41 27,32 34,37 46,24" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="39,23.5 46.5,23.5 46.5,31" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M32 4 L55 12.5 V30 C55 44.5 45.5 55 32 60 C18.5 55 9 44.5 9 30 V12.5 Z" fill="#7FA7E8"/>
+<polyline points="18,41 27,32 34,37 46,24" fill="none" stroke="#0E1116" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="39,23.5 46.5,23.5 46.5,31" fill="none" stroke="#0E1116" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>""")
 LOGO = svg_img(LOGO_SVG, 44)
 
@@ -312,48 +350,81 @@ st.markdown(f"""
 .block-container {{max-width: 1240px; padding-top: 2.2rem; padding-bottom: 3rem;}}
 h5 {{font-weight: 600; letter-spacing: -0.005em;}}
 
-/* accent: recolour Streamlit's default red to the product navy (greys are unaffected by hue-rotate) */
-[data-testid="stSlider"], [data-testid="stCheckbox"], [data-testid="stRadio"], [data-testid="stButtonGroup"] {{
-  filter: hue-rotate(-138deg) saturate(0.75);}}
-[data-testid="stTab"][aria-selected="true"] p {{color: {ACCENT}; font-weight: 600;}}
-[data-testid="stTab"][aria-selected="true"] > div:last-child, [data-baseweb="tab-highlight"] {{background-color: {ACCENT} !important;}}
+/* accent colour comes from .streamlit/config.toml (primaryColor), no CSS filter hacks needed */
+[data-testid="stTab"][aria-selected="true"] p {{font-weight: 600;}}
 [data-testid="stTab"] p {{font-size: 0.9rem;}}
-[data-testid="stMultiSelectTagsContainer"] span[role="group"] > span {{background-color: #E8EDF5 !important; color: {ACCENT} !important;}}
-[data-testid="stMultiSelectTagsContainer"] span[role="group"] > span * {{color: {ACCENT} !important;}}
 
 /* header */
-.hero {{display: flex; align-items: center; gap: 0.9rem;}}
-.hero-title {{font-size: 1.85rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.15; color: {INK};}}
-.hero-sub {{font-size: 0.98rem; color: {MUTED}; margin-top: 0.15rem;}}
-.explain {{font-size: 0.86rem; color: #374151; line-height: 1.55; max-width: 82ch; margin: 1rem 0 1.1rem 0;}}
+.hero {{display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.75rem;}}
+.hero-title {{font-size: 1.75rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.15; color: {INK};}}
+.hero-sub {{font-size: 0.95rem; color: #9AA4B2; margin-top: 0.2rem;}}
+.verdict {{font-size: 1.35rem; line-height: 1.4; font-weight: 500; letter-spacing: -0.01em; color: {INK};
+           max-width: 44ch; margin: 1.1rem 0 0.9rem 0;}}
+.verdict b {{color: {ACCENT}; font-weight: 700;}}
+
+/* KPI comparison bars (CI vs market) */
+.cmp {{margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: #9AA4B2;}}
+.cmp-row {{display: flex; align-items: center; gap: 0.4rem;}}
+.cmp-row .who {{width: 3.2rem; flex: none;}}
+.cmp-row .bar {{height: 6px; border-radius: 3px;}}
+
+/* position-for-next-month card */
+.pos {{border: 1px solid #2B3F63; background: #131C2B; border-radius: 10px; padding: 1rem 1.15rem;}}
+.pos-head {{display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;}}
+.pos-title {{font-size: 0.88rem; font-weight: 600; color: {INK};}}
+.badge {{font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 0.15rem 0.6rem; white-space: nowrap;}}
+.badge.off {{color: #7FD3A2; background: #13291D;}} .badge.on {{color: #F1A39C; background: #2E1616;}}
+.pos-val {{font-size: 2.5rem; font-weight: 700; color: {ACCENT}; letter-spacing: -0.02em; line-height: 1.1;
+           margin: 0.5rem 0 0.1rem 0; font-variant-numeric: tabular-nums;}}
+.pos-track {{height: 8px; background: #263247; border-radius: 4px; position: relative; margin: 0.6rem 0 0.25rem 0;}}
+.pos-fill {{position: absolute; top: 0; height: 8px; background: {ACCENT}; border-radius: 4px;}}
+.pos-mark {{position: absolute; top: -4px; width: 2px; height: 16px; background: #9AA4B2;}}
+.pos-scale {{display: flex; justify-content: space-between; font-size: 0.7rem; color: #9AA4B2;}}
+.pos-text {{font-size: 0.8rem; line-height: 1.5; color: #C3CAD5; margin-top: 0.6rem;}}
+
+/* three-step explainer */
+.steps {{display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; list-style: none;
+         padding: 0; margin: 0.4rem 0 0 0;}}
+.steps li {{border: 1px solid {HAIRLINE}; border-top: 3px solid var(--c); border-radius: 8px; padding: 0.8rem 0.95rem;
+            font-size: 0.82rem; line-height: 1.5; color: #C3CAD5;}}
+.steps li b {{display: block; color: {INK}; margin-bottom: 0.2rem;}}
+
+/* phones and narrow windows */
+@media (max-width: 900px) {{
+  .cards, .kpis {{grid-template-columns: repeat(2, minmax(0, 1fr));}}
+  .steps {{grid-template-columns: 1fr;}}
+  .verdict {{font-size: 1.15rem;}}
+  table.kt {{display: block; overflow-x: auto;}}
+}}
+.explain {{font-size: 0.86rem; color: #C3CAD5; line-height: 1.55; max-width: 82ch; margin: 1rem 0 1.1rem 0;}}
 .explain b {{color: {INK}; font-weight: 600;}}
 
 /* strategy cards */
 .cards {{display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem;}}
-.card {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.8rem 0.9rem 0.85rem; background: #fff;
+.card {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.8rem 0.9rem 0.85rem; background: #161B22;
         border-top: 3px solid var(--c);}}
-.card.product {{background: #F5F7FB;}}
+.card.product {{background: #131C2B;}}
 .card-head {{display: flex; align-items: center; gap: 0.5rem;}}
 .card-code {{font-weight: 700; font-size: 0.95rem; color: {INK}; letter-spacing: 0.01em;}}
 .pill {{margin-left: auto; font-size: 0.66rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
-        color: {ACCENT}; background: #E3E9F3; border-radius: 999px; padding: 0.1rem 0.5rem;}}
+        color: {ACCENT}; background: #1A2740; border-radius: 999px; padding: 0.1rem 0.5rem;}}
 .card-name {{font-size: 0.76rem; color: {MUTED}; margin: 0.15rem 0 0.4rem 0;}}
-.card-text {{font-size: 0.8rem; color: #374151; line-height: 1.45;}}
+.card-text {{font-size: 0.8rem; color: #C3CAD5; line-height: 1.45;}}
 
 /* context strip */
 .strip {{display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 1.1rem 0 0.2rem 0;}}
-.chip {{font-size: 0.75rem; color: #374151; border: 1px solid {HAIRLINE}; border-radius: 999px; padding: 0.15rem 0.6rem;
-        background: #fff; font-variant-numeric: tabular-nums;}}
-.chip.warn {{border-color: #E7C9A5; background: #FBF5EC; color: #8A4B12;}}
+.chip {{font-size: 0.75rem; color: #C3CAD5; border: 1px solid {HAIRLINE}; border-radius: 999px; padding: 0.15rem 0.6rem;
+        background: #161B22; font-variant-numeric: tabular-nums;}}
+.chip.warn {{border-color: #6B4A26; background: #2A1F12; color: #F0B37A;}}
 
 /* KPI tiles */
 .kpis {{display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; margin: 0.9rem 0 1.4rem 0;}}
-.kpi {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.85rem 1rem; background: #fff;}}
+.kpi {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.85rem 1rem; background: #161B22;}}
 .kpi-label {{font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: {MUTED};}}
 .kpi-value {{font-size: 1.9rem; font-weight: 600; color: {INK}; letter-spacing: -0.02em; line-height: 1.2;
              margin-top: 0.25rem; font-variant-numeric: tabular-nums;}}
 .kpi-sub {{font-size: 0.78rem; color: {MUTED}; margin-top: 0.15rem; font-variant-numeric: tabular-nums;}}
-.good {{color: #22734A; font-weight: 600;}} .bad {{color: #A23B3B; font-weight: 600;}}
+.good {{color: #5CC08A; font-weight: 600;}} .bad {{color: #E7837B; font-weight: 600;}}
 
 /* tables */
 table.kt, table.kt tr, table.kt th, table.kt td {{border-left: none !important; border-right: none !important;
@@ -362,12 +433,12 @@ table.kt {{border: none !important; margin: 0.3rem 0 0.2rem 0;}}
 .stApp h5 {{font-size: 1.05rem; font-weight: 600; color: {INK}; padding-top: 0.6rem;}}
 table.kt {{width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums;}}
 table.kt th {{font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: {MUTED};
-             text-align: right; padding: 0.55rem 0.8rem; border-bottom: 1px solid #D1D5DB; white-space: nowrap;}}
+             text-align: right; padding: 0.55rem 0.8rem; border-bottom: 1px solid #343C48; white-space: nowrap;}}
 table.kt th:first-child, table.kt td:first-child {{text-align: left;}}
-table.kt td {{padding: 0.6rem 0.8rem; border-bottom: 1px solid #F0F1F3; text-align: right; color: {INK};}}
+table.kt td {{padding: 0.6rem 0.8rem; border-bottom: 1px solid #1E242D; text-align: right; color: {INK};}}
 table.kt td.lab {{font-weight: 500;}}
 table.kt td.lab span.ex {{display: block; font-size: 0.74rem; font-weight: 400; color: {MUTED};}}
-table.kt .hl {{background: #F3F6FB;}}
+table.kt .hl {{background: #131C2B;}}
 table.kt th.grp {{text-align: center; border-bottom: 1px solid {HAIRLINE};}}
 table.kt th.sub {{font-weight: 500; text-transform: none; letter-spacing: 0; font-size: 0.74rem;}}
 .dot {{display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 0.35rem; vertical-align: 1px;}}
@@ -392,28 +463,34 @@ def show_fig(fig, height=None, legend_bottom=False):
         st.markdown(f'<div class="chart-title">{title}</div>', unsafe_allow_html=True)
         fig.update_layout(title=None)
     fig.update_layout(
-        font=dict(family=FONT, size=12, color="#374151"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=FONT, size=12, color="#C3CAD5"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom", font=dict(size=11),
                     bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(font=dict(family=FONT, size=12), bgcolor="#fff", bordercolor=HAIRLINE),
+        hoverlabel=dict(font=dict(family=FONT, size=12), bgcolor="#161B22", bordercolor=HAIRLINE),
         margin=dict(l=10, r=10, t=56, b=10), **({"height": height} if height else {}))
     if legend_bottom:
         fig.update_layout(legend=dict(y=-0.08, yanchor="top"), margin=dict(t=60, b=40))
-    fig.update_xaxes(showgrid=False, showline=True, linecolor="#D1D5DB", ticks="outside", tickcolor="#D1D5DB",
+    fig.update_xaxes(showgrid=False, showline=True, linecolor="#343C48", ticks="outside", tickcolor="#343C48",
                      zeroline=False, title_font=dict(size=12, color=MUTED))
-    fig.update_yaxes(gridcolor="#EEF0F3", zeroline=False, showline=False, automargin=True,
+    fig.update_yaxes(gridcolor="#1E242D", zeroline=False, showline=False, automargin=True,
                      title_font=dict(size=12, color=MUTED))
     fig.update_xaxes(automargin=True)
-    fig.update_annotations(font=dict(family=FONT, size=12, color="#374151"))
+    fig.update_annotations(font=dict(family=FONT, size=12, color="#C3CAD5"))
     st.plotly_chart(fig, width="stretch", theme=None, config={"displayModeBar": False})
 
 
 # =====================================================================================
 # 4. Sidebar: the main controls first, everything else under "Advanced settings"
 # =====================================================================================
+BASE_CASE = {   # widget key -> base-case value (used to show what the user has changed)
+    "w_preset": "Full history", "w_sigma": 12, "w_cap": "1.5×", "w_crash": True, "w_tc": 25, "w_fee": 0.05,
+    "w_weight": "Value-weighted", "w_repl": 70, "w_volw": 126, "w_betaw": 126, "w_bear": 24,
+}
+n_changed = sum(st.session_state.get(k, v) != v for k, v in BASE_CASE.items())
 st.sidebar.markdown(
     f'<div class="sb-brand">{svg_img(LOGO_SVG, 30)}<div><div class="sb-title">Strategy settings</div>'
-    '<div class="sb-sub">Charts update as you change them</div></div></div>', unsafe_allow_html=True)
+    f'<div class="sb-sub">{"Base case · nothing changed" if n_changed == 0 else f"{n_changed} setting" + ("s" if n_changed > 1 else "") + " changed from the base case"}'
+    '</div></div></div>', unsafe_allow_html=True)
 
 
 def sb_head(text):
@@ -442,7 +519,8 @@ with adv:
                                   help="Trading days used to estimate the momentum beta. Base case: 126.")
     bear_months = st.number_input("Bear-market look-back (months)", 6, 60, 24, 6, key="w_bear",
                                   help="A bear market is a negative market return over this many months. Base case: 24.")
-st.sidebar.button("Reset to base case", on_click=reset_settings, use_container_width=True, key="reset_btn")
+st.sidebar.button("Reset to base case", on_click=reset_settings, width="stretch", key="reset_btn",
+                  disabled=n_changed == 0)
 st.sidebar.markdown('<div class="sb-foot">Base case: 12% target volatility · 1.5× cap · crash indicator on · '
                     '25 bps trading cost · 0.05% market fee · value-weighted.</div>', unsafe_allow_html=True)
 
@@ -532,9 +610,9 @@ fee_m = market_fee / 100 / 12                                     # monthly inde
 tot["Market net"], ex["Market net"] = tot["Market"] - fee_m, ex["Market"] - fee_m
 tot["T-bills"], ex["T-bills"] = rf_m.loc[idx], 0.0
 
-COLORS = {"CI net": SERIES["CI"], "CI": "#6F8BBF", "CVOL net": SERIES["CVOL"], "CVOL": "#D9A37C",
-          "MOM net": SERIES["MOM"], "MOM": "#86B9B0", "Market net": SERIES["Market"], "Market": "#B5BBC4",
-          "T-bills": "#C9CDD3"}
+COLORS = {"CI net": SERIES["CI"], "CI": "#4E6FA3", "CVOL net": SERIES["CVOL"], "CVOL": "#9C6E4A",
+          "MOM net": SERIES["MOM"], "MOM": "#3C7F75", "Market net": SERIES["Market"], "Market": "#5F6875",
+          "T-bills": "#5B6472"}
 DASH = {"Market net": "dash", "Market": "dash", "T-bills": "dash", "CI": "dot", "CVOL": "dot", "MOM": "dot"}
 NETS = ["CI net", "CVOL net", "MOM net", "Market net"]          # main comparison: everything after costs
 GROSS = ["CI", "CVOL", "MOM", "Market"]                         # before costs
@@ -559,43 +637,48 @@ NAMES = {"CI": "CI (Crash-Indicator)", "CVOL": "CVOL (Constant-Volatility)", "MO
 # =====================================================================================
 # 6. Page
 # =====================================================================================
-st.markdown(
-    f'<div class="hero">{LOGO}<div><div class="hero-title">Crash-Managed Momentum</div>'
-    '<div class="hero-sub">Ride the winners, dodge the crashes: a US momentum strategy with volatility control and a '
-    'crash warning signal.</div></div></div>', unsafe_allow_html=True)
+def neg(txt):
+    """Typographic minus sign for display."""
+    return txt.replace("-", "−")
+
+
+def money(v):
+    return f"${v:,.0f}" if v >= 100 else f"${v:,.2f}"
+
 
 st.markdown(
-    '<div class="explain"><b>What we did.</b> Every month we buy the 10 % of US stocks that rose most over the past '
-    'year (“winners”) and short-sell the 10 % that fell most (“losers”); this long-short return is called '
-    '<b>WML</b> (Winners Minus Losers). Momentum earns high returns but suffers rare, violent crashes, usually '
-    'when the market rebounds after a bear market. We add two safety rules: we scale the position so its risk '
-    'stays near a target, and we flip the position when a crash warning is on. We backtest from 1929 on data '
-    'from the Kenneth R. French Data Library, after trading costs, and compare with simply holding the US stock '
-    'market.</div>', unsafe_allow_html=True)
-
-cards = [
-    ("MOM", "Momentum", "The plain strategy: always long winners and short losers, same size every month."),
-    ("CVOL", "Constant-Volatility momentum", "MOM, but the position is shrunk when momentum has been risky and "
-                                             "enlarged when it has been calm, to keep risk near the target."),
-    ("CI", "Crash-Indicator momentum", "CVOL plus a crash warning: after a bear market, when the "
-                                       "market bounces back, the position is reversed."),
-    ("Market", "US stock market benchmark", "What an investor gets from a low-cost index fund holding the whole "
-                                            "US stock market (after a small fund fee)."),
-]
-st.markdown('<div class="cards">' + "".join(
-    f'<div class="card{" product" if code == "CI" else ""}" style="--c:{SERIES[code]}"><div class="card-head">'
-    f'{ICONS[code]}<span class="card-code">{code}</span>{"<span class=pill>Our product</span>" if code == "CI" else ""}'
-    f'</div><div class="card-name">{name}</div><div class="card-text">{text}</div></div>'
-    for code, name, text in cards) + '</div>', unsafe_allow_html=True)
-
-chips = [f"{idx[0]} – {idx[-1]} · {len(idx) / 12:.0f} years", "All results after costs",
-         f"Trading cost {tc_bps} bps per trade", f"Market fee {market_fee:.2f}% a year",
-         f"Target volatility {sigma_target:.0%}", "No leverage cap" if cap is None else f"Leverage cap {cap:.1f}×"]
-st.markdown('<div class="strip">' + "".join(f'<span class="chip">{c}</span>' for c in chips)
-            + ('' if use_crash else '<span class="chip warn">Crash indicator off: CI = CVOL</span>') + '</div>',
-            unsafe_allow_html=True)
+    f'<div class="hero"><div style="display:flex;align-items:center;gap:0.8rem">{LOGO}<div>'
+    '<div class="hero-title">Crash-Managed Momentum</div>'
+    '<div class="hero-sub">US momentum with volatility control and a crash warning, backtested against the '
+    'stock market.</div></div></div><div class="strip" style="margin:0">'
+    f'<span class="chip">{idx[0].strftime("%b %Y")} – {idx[-1].strftime("%b %Y")} · {len(idx) / 12:.1f} years</span>'
+    f'<span class="chip">Data through {last_month.strftime("%b %Y")}</span></div></div>', unsafe_allow_html=True)
 
 T_all = perf_table(tot, ex, NETS + GROSS)
+ci, mk = T_all["CI net"], T_all["Market net"]
+
+# ---- the answer first: one sentence, then CI-vs-market tiles, next to next month's position ----
+ci_end, mk_end = ci["Final value of $1"], mk["Final value of $1"]
+ratio = ci_end / mk_end
+rel = (f"{ratio:.1f}× what the stock market made" if ratio >= 1.05 else
+       f"against {money(mk_end)} for the stock market" if ratio <= 0.95 else "about the same as the stock market")
+dd_ci, dd_mk = neg(f"{ci['Max drawdown']:.0%}"), neg(f"{mk['Max drawdown']:.0%}")
+verdict = (f'After trading costs, <b>CI turned $1 into {money(ci_end)}</b>, {rel}, and its worst fall was '
+           f"{dd_ci} against the market's {dd_mk}.")
+
+
+def kpi_cmp(label, ci_v, mk_v, fmt, tip):
+    """KPI tile: CI value large, with CI and market as two comparison bars."""
+    top = max(abs(ci_v), abs(mk_v)) or 1.0
+
+    def bar(v, color):
+        return (f'<span style="flex:1"><span class="bar" style="display:block;width:{max(abs(v) / top * 100, 2):.0f}%;'
+                f'background:{color}"></span></span>')
+    return (f'<div class="kpi" title="{tip}"><div class="kpi-label">{label}</div>'
+            f'<div class="kpi-value">{neg(fmt.format(ci_v))}</div><div class="cmp">'
+            f'<div class="cmp-row"><span class="who">CI</span>{bar(ci_v, SERIES["CI"])}<span style="width:3.6rem"></span></div>'
+            f'<div class="cmp-row"><span class="who">Market</span>{bar(mk_v, "#6B7585")}'
+            f'<span style="width:3.6rem;text-align:right">{neg(fmt.format(mk_v))}</span></div></div></div>')
 
 
 def kpi(label, value, sub, tip):
@@ -603,26 +686,71 @@ def kpi(label, value, sub, tip):
             f'<div class="kpi-value">{value}</div><div class="kpi-sub">{sub}</div></div>')
 
 
-def vs(diff, fmt, higher_is_better=True):
-    cls = "good" if (diff > 0) == higher_is_better else "bad"
-    return f'<span class="{cls}">{fmt.format(diff)}</span> vs market'
+def position_card():
+    """CI's position for the month after the last data month: the strategy's actual output today."""
+    nxt = sig.index[-1]
+    s_ = sig.loc[nxt]
+    w_ = float(make_weights(sig, pd.PeriodIndex([nxt]), sigma_target, cap, use_crash).loc[nxt, "CI"])
+    crash_on = bool(use_crash and s_["crash"])
+    raw = sigma_target / s_["sigma_hat"]
+    if cap is not None and raw > cap:
+        size = f"so the position is held at the {cap:.1f}× cap"
+    elif raw < 1:
+        size = f"so the position is cut to {raw:.2f}× normal size"
+    else:
+        size = f"so the position is raised to {raw:.2f}× normal size"
+    vol_txt = (f"Momentum risk is running at <b>{s_['sigma_hat']:.0%} a year</b> against the {sigma_target:.0%} "
+               f"target, {size}.")
+    m2 = neg(f"{s_['mkt_2y']:+.0%}")
+    if not use_crash:
+        crash_txt = "The crash indicator is switched off, so CI is the same as CVOL."
+    elif crash_on:
+        crash_txt = ("<b>Crash warning on:</b> the market is rebounding after a bear market and momentum's beta is "
+                     "negative, so CI is reversed.")
+    elif s_["bear"]:
+        crash_txt = f"Bear market (market {m2} over {int(bear_months)} months), but no crash signal this month."
+    else:
+        crash_txt = f"No bear market (market {m2} over {int(bear_months)} months), so no reversal."
+    top = cap if cap is not None else max(2.0, abs(w_) * 1.1)
+    mark = (f'<div class="pos-mark" style="left:{1 / top * 100:.1f}%"></div>' if top >= 1 else "")
+    side = "long winners / short losers" if w_ >= 0 else "short winners / long losers"
+    badge = '<span class="badge on">Crash warning on</span>' if crash_on else '<span class="badge off">Crash warning off</span>'
+    return (f'<div class="pos"><div class="pos-head"><span class="pos-title">CI position for {nxt.strftime("%B %Y")}'
+            f'</span>{badge}</div><div class="pos-val">{abs(w_):.2f}×</div>'
+            f'<div style="font-size:0.8rem;color:#C3CAD5">{side}</div>'
+            f'<div class="pos-track"><div class="pos-fill" style="width:{min(abs(w_) / top, 1) * 100:.1f}%"></div>{mark}</div>'
+            f'<div class="pos-scale"><span>0</span><span>1.0× = plain momentum</span>'
+            f'<span>{"cap " + f"{cap:.1f}×" if cap is not None else f"{top:.1f}×"}</span></div>'
+            f'<div class="pos-text">{vol_txt} {crash_txt}</div>'
+            f'<div class="pos-text" style="color:#9AA4B2;margin-top:0.4rem">Uses data through '
+            f'{last_month.strftime("%b %Y")}, whatever sample period is selected.</div></div>')
 
 
-ci, mk = T_all["CI net"], T_all["Market net"]
-st.markdown('<div class="kpis">'
-            + kpi("CI Sharpe ratio", f"{ci['Sharpe ratio']:.2f}", vs(ci['Sharpe ratio'] - mk['Sharpe ratio'], "{:+.2f}"),
-                  "Return above cash per unit of risk. Higher is better.")
-            + kpi("CI return per year", f"{ci['CAGR']:.1%}", vs(ci['CAGR'] - mk['CAGR'], "{:+.1%}"),
-                  "CAGR (Compound Annual Growth Rate), after costs.")
-            + kpi("CI volatility", f"{ci['Ann. volatility']:.1%}",
-                  vs(ci['Ann. volatility'] - mk['Ann. volatility'], "{:+.1%}", higher_is_better=False),
-                  "How much returns swing per year. Lower is calmer.")
-            + kpi("CI worst fall", f"{ci['Max drawdown']:.1%}", f"Market {mk['Max drawdown']:.1%}",
-                  "Max drawdown: the largest drop from a peak to a later low.")
-            + '</div>', unsafe_allow_html=True)
+left, right = st.columns([2.7, 1], gap="large")
+with left:
+    st.markdown(f'<div class="verdict">{verdict}</div>', unsafe_allow_html=True)
+    st.markdown('<div class="kpis" style="margin-bottom:0.6rem">'
+                + kpi_cmp("Return per year", ci["CAGR"], mk["CAGR"], "{:.1%}",
+                          "CAGR (Compound Annual Growth Rate), after costs.")
+                + kpi_cmp("Sharpe ratio", ci["Sharpe ratio"], mk["Sharpe ratio"], "{:.2f}",
+                          "Return above cash per unit of risk. Higher is better.")
+                + kpi_cmp("Volatility", ci["Ann. volatility"], mk["Ann. volatility"], "{:.1%}",
+                          "How much returns swing per year. Lower is calmer.")
+                + kpi_cmp("Worst fall", ci["Max drawdown"], mk["Max drawdown"], "{:.1%}",
+                          "Max drawdown: the largest drop from a peak to a later low.")
+                + '</div>', unsafe_allow_html=True)
+with right:
+    st.markdown(position_card(), unsafe_allow_html=True)
+
+chips = ["All results after costs", f"Trading cost {tc_bps} bps per trade", f"Market fee {market_fee:.2f}% a year",
+         f"Target volatility {sigma_target:.0%}", "No leverage cap" if cap is None else f"Leverage cap {cap:.1f}×"]
+st.markdown('<div class="strip" style="margin:0.4rem 0 0.6rem 0">'
+            + "".join(f'<span class="chip">{c}</span>' for c in chips)
+            + ('' if use_crash else '<span class="chip warn">Crash indicator off: CI = CVOL</span>') + '</div>',
+            unsafe_allow_html=True)
 
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
-    ["Growth of $1", "Key numbers", "Crash periods", "Position & signals", "Cost check", "Method & data"])
+    ["Growth of $1", "Key numbers", "Crash test", "Position & signals", "Cost check", "Method & data"])
 
 # ---------------- Tab 1: cumulative returns ----------------
 with tab1:
@@ -637,7 +765,14 @@ with tab1:
             x=c.index.to_timestamp(how="end"), y=c.values, name=f"{LABELS[s]}: ${c.iloc[-1]:,.0f}",
             line=dict(color=COLORS[s], width=2.6 if s == "CI net" else 1.4, dash=DASH.get(s, "solid")),
             hovertemplate="%{x|%b %Y}: $%{y:,.2f}<extra>" + s + "</extra>"))
-    fig.update_layout(title=f"What $1 invested in {idx[0]} would be worth", yaxis_type="log" if log else "linear",
+        fig.add_trace(go.Scatter(   # end-of-line label: the final value, next to the line
+            x=[c.index[-1].to_timestamp(how="end")], y=[c.iloc[-1]], mode="markers+text", showlegend=False,
+            text=[f"  {SHORT.get(s, s)} {money(c.iloc[-1])}"], textposition="middle right", hoverinfo="skip",
+            marker=dict(color=COLORS[s], size=7 if s == "CI net" else 5),
+            textfont=dict(color=COLORS[s], size=12 if s == "CI net" else 11)))
+    fig.update_xaxes(range=[c.index[0].to_timestamp(), c.index[-1].to_timestamp() + pd.DateOffset(years=max(2, len(idx) // 120))]
+                     if chosen else None)
+    fig.update_layout(title=f"What $1 invested in {idx[0].strftime('%B %Y')} would be worth", yaxis_type="log" if log else "linear",
                       yaxis_title="Value of $1", hovermode="x unified")
     fig.update_yaxes(tickprefix="$", **({"dtick": 1, "tickformat": "~s"} if log else {"tickformat": ",.0f"}))
     show_fig(fig, 520)
@@ -740,6 +875,10 @@ with tab3:
             "CI position": W.loc[worst, "CI"],
         })
         T4.index = T4.index.astype(str)
+        n_on = int((T4["Crash warning on?"] == "yes").sum())
+        if use_crash and n_on:
+            st.markdown(f"In **{n_on} of these 10 months** the crash warning was on and CI held a reversed position; "
+                        "in the others, volatility scaling had already shrunk the position.")
         st.dataframe(T4.style.format({c: "{:.1%}" for c in ["MOM", "CVOL", "CI", "Market"]}
                                      | {"CI position": "{:+.2f}"}), width="stretch")
         st.caption("Returns after costs. CI position = weight on WML; negative means the position was reversed.")
@@ -751,16 +890,15 @@ with tab4:
                         subplot_titles=["Position size on WML (shaded months: crash warning on, CI reversed)",
                                         "Forecast momentum risk (volatility per year)"])
     if use_crash:
-        for ts, flag in zip(t, sig.loc[idx, "crash"].values):
-            if flag:
-                fig.add_vrect(x0=ts, x1=ts + pd.offsets.MonthEnd(1), fillcolor=ACCENT, opacity=0.10,
-                              line_width=0, row="all", col=1)
+        for a_, b_ in crash_spans(sig.loc[idx, "crash"]):   # one shaded band per run of warning months
+            fig.add_vrect(x0=a_.to_timestamp(), x1=b_.to_timestamp(how="end"), fillcolor=ACCENT, opacity=0.22,
+                          line_width=0, row="all", col=1)
     fig.add_trace(go.Scatter(x=t, y=W["CI"], name="CI position", line=dict(color=COLORS["CI net"], width=1.3)), row=1, col=1)
     fig.add_trace(go.Scatter(x=t, y=W["CVOL"], name="CVOL position", line=dict(color=COLORS["CVOL"], width=1, dash="dot")),
                   row=1, col=1)
-    fig.add_hline(y=1, line=dict(color="#9CA3AF", dash="dash", width=1), row=1, col=1)
-    fig.add_hline(y=0, line=dict(color="#D1D5DB", width=1), row=1, col=1)
-    fig.add_trace(go.Scatter(x=t, y=sig.loc[idx, "sigma_hat"], name="Forecast volatility", line=dict(color="#6B7280", width=1)),
+    fig.add_hline(y=1, line=dict(color="#6B7585", dash="dash", width=1), row=1, col=1)
+    fig.add_hline(y=0, line=dict(color="#343C48", width=1), row=1, col=1)
+    fig.add_trace(go.Scatter(x=t, y=sig.loc[idx, "sigma_hat"], name="Forecast volatility", line=dict(color="#9AA4B2", width=1)),
                   row=2, col=1)
     show_fig(fig, 600, legend_bottom=True)
 
@@ -779,29 +917,25 @@ with tab4:
 # ---------------- Tab 5: cost sensitivity ----------------
 with tab5:
     st.markdown("##### How high can trading costs go before CI stops beating the market?")
-    grid = np.arange(0, 101, 2)
-    curves = {s: [] for s in ["CI", "CVOL", "MOM"]}
-    for c in grid:
-        e_, _, _ = backtest(W, wml_m, rf_m, c, replacement)
-        for s in curves:
-            curves[s].append(e_[s].mean() / e_[s].std() * np.sqrt(12))
+    grid = np.arange(0, 101, 1)
+    curves = {s: sharpe_vs_cost(ex_g[s], traded[s], grid) for s in ["CI", "CVOL", "MOM"]}
     mkt_sr = T_all.loc["Sharpe ratio", "Market net"]
     fig = go.Figure()
     for s, v in curves.items():
         fig.add_trace(go.Scatter(x=grid, y=v, name=NAMES[s], line=dict(color=COLORS[f"{s} net"], width=2.4 if s == "CI" else 1.6)))
     fig.add_hline(y=mkt_sr, line=dict(color=COLORS["Market net"], dash="dash", width=1.2),
                   annotation_text=f"Market Sharpe {mkt_sr:.2f}", annotation_position="top right")
-    fig.add_vline(x=tc_bps, line=dict(color="#9CA3AF", dash="dot", width=1), annotation_text=f"your setting: {tc_bps} bps")
+    fig.add_vline(x=tc_bps, line=dict(color="#6B7585", dash="dot", width=1), annotation_text=f"your setting: {tc_bps} bps")
     fig.update_layout(xaxis_title="Trading cost (bps per trade, 1 bp = 0.01 %)", yaxis_title="Sharpe ratio")
     show_fig(fig, 430)
-    above = grid[np.array(curves["CI"]) > mkt_sr]
-    if len(above) == 0:
+    be = break_even(grid, curves["CI"], mkt_sr)
+    if be is None:
         st.info("In this sample, CI does not beat the market's Sharpe ratio even with zero trading costs.")
-    elif above.max() == grid.max():
+    elif np.isinf(be):
         st.success(f"CI beats the market's Sharpe ratio at every cost up to {grid.max()} bps.")
     else:
         st.success(f"**Break-even:** CI beats the market's Sharpe ratio as long as trading costs stay below about "
-                   f"**{above.max()} bps** per trade.")
+                   f"**{be:.0f} bps** per trade (your setting: {tc_bps} bps).")
 
 # ---------------- Tab 6: method and data ----------------
 with tab6:
@@ -811,27 +945,42 @@ with tab6:
 | Code | Full name | Rule |
 |---|---|---|
 | **MOM** | Momentum | $w_t = 1$: long winner decile (Hi PRIOR), short loser decile (Lo PRIOR) |
-| **CVOL** | Constant-Volatility momentum | $w_t = \sigma_{target}/\hat\sigma_t$, with $\hat\sigma$ from the last 126 daily WML returns |
+| **CVOL** | Constant-Volatility momentum | $w_t = \sigma_{target}/\hat\sigma_t$, with $\hat\sigma$ from the last @VOLW@ daily WML returns |
 | **CI** | Crash-Indicator momentum | as CVOL, but $w_t = -\sigma_{target}/\hat\sigma_t$ when the crash indicator is on |
 
-**Crash indicator:** bear market (market return over the last 24 months < 0) **and** a positive market return
-last month (rebound) **and** a negative momentum beta (β_MOM, from the last 126 daily returns).
+**Crash indicator:** bear market (market return over the last @BEAR@ months < 0) **and** a positive market return
+last month (rebound) **and** a negative momentum beta (β_MOM, from the last @BETAW@ daily returns).
 
 **Returns:** capital is held in T-bills (one-month US Treasury bills) and the long-short position is added:
 $R_t = R_{f,t} + w_t\,WML_t$. The leverage cap limits $|w|$, the size of each leg.
 
 **Trading costs:** charged per trade on everything bought and sold, on **both legs**. Each month a share of each
-leg (the replacement rate, 70 %) is re-sorted; changes in position size and reversals are traded in full.
-The market benchmark is charged an index-fund fee instead (0.05 % a year by default).
+leg (the replacement rate, @REPL@) is re-sorted; changes in position size and reversals are traded in full.
+The market benchmark is charged an index-fund fee instead (@FEE@ a year in this run; 0.05 % in the base case).
 
 **Abbreviations:** WML = Winners Minus Losers · bps = basis points (0.01 %) · CAGR = Compound Annual Growth
 Rate · CAPM = Capital Asset Pricing Model · σ̂ = forecast volatility · β_MOM = momentum beta.
 
 **Data:** Kenneth R. French Data Library (10 portfolios formed on prior 12-2 return, monthly and daily;
 Fama/French 3 factors, monthly and daily), downloaded when the app starts and cached for 24 hours.
-""")
+""".replace("@VOLW@", str(int(vol_window))).replace("@BEAR@", str(int(bear_months)))
+                .replace("@BETAW@", str(int(beta_window))).replace("@REPL@", f"{replacement:.0%}")
+                .replace("@FEE@", f"{market_fee:.2f} %"))
     st.markdown("**Data source used in this session:**")
     for kname, v in sources.items():
         st.markdown(f"- {kname}: {v}")
     st.caption("References: Jegadeesh & Titman (1993); Barroso & Santa-Clara (2015); Dierkes & Krupski (2022); "
                "Mellenthin (2025), *The Momentum Strategy and Its Crashes*.")
+
+# ---------------- Below the tabs: the strategies in three rules ----------------
+st.markdown(
+    '<h5 style="margin-top:1.6rem">How CI works, in three rules</h5><ol class="steps">'
+    f'<li style="--c:{SERIES["MOM"]}"><b>1 · Ride the winners</b>Each month buy the top 10% of US stocks by past-year '
+    'return and short the bottom 10% (WML, Winners Minus Losers). That alone is MOM.</li>'
+    f'<li style="--c:{SERIES["CVOL"]}"><b>2 · Keep risk steady</b>Shrink the position when momentum has been volatile '
+    'and grow it when calm, aiming at the target volatility. That is CVOL.</li>'
+    f'<li style="--c:{SERIES["CI"]}"><b>3 · Flip on a crash warning</b>After a bear market, when the market bounces '
+    "and momentum's beta is negative, reverse the position. That is CI.</li></ol>"
+    '<div class="small-note">Benchmark: the whole US stock market held through a low-cost index fund. '
+    'Data: Kenneth R. French Data Library. Every signal uses only data known at the end of the previous month.</div>',
+    unsafe_allow_html=True)
