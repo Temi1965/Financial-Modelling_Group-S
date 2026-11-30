@@ -316,15 +316,19 @@ def svg_img(svg, height):
 
 
 # Design tokens: one ink colour, one accent (the product, CI), muted hues for the comparison series.
-INK, MUTED, HAIRLINE, SURFACE = "#E6E9EF", "#9AA4B2", "#262D38", "#12161D"
-ACCENT = "#7FA7E8"                                    # CI, the product
-SERIES = {"CI": ACCENT, "CVOL": "#E0995E", "MOM": "#4FB3A3", "Market": "#8B95A3"}
+# Light and dark: each CSS colour is a light-dark(light, dark) pair, so the custom panels follow the theme
+# the viewer picks in the app menu (Settings -> Theme) instantly, together with Streamlit's own widgets.
+INK, MUTED = "light-dark(#111827, #E6E9EF)", "light-dark(#4B5563, #9AA4B2)"
+HAIRLINE, SURFACE = "light-dark(#E5E7EB, #262D38)", "light-dark(#F7F8FA, #12161D)"
+ACCENT = "light-dark(#1D3A6E, #7FA7E8)"               # CI, the product (text)
+# Series colours for lines, bars and dots: mid-tones that work on both a white and a dark background.
+SERIES = {"CI": "#4C7BD9", "CVOL": "#D9822B", "MOM": "#2FA394", "Market": "#8B95A3"}
 FONT = "'IBM Plex Sans', -apple-system, 'Segoe UI', Roboto, sans-serif"
 
 LOGO_SVG = ("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-<path d="M32 4 L55 12.5 V30 C55 44.5 45.5 55 32 60 C18.5 55 9 44.5 9 30 V12.5 Z" fill="#7FA7E8"/>
-<polyline points="18,41 27,32 34,37 46,24" fill="none" stroke="#0E1116" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="39,23.5 46.5,23.5 46.5,31" fill="none" stroke="#0E1116" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M32 4 L55 12.5 V30 C55 44.5 45.5 55 32 60 C18.5 55 9 44.5 9 30 V12.5 Z" fill="#4C7BD9"/>
+<polyline points="18,41 27,32 34,37 46,24" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="39,23.5 46.5,23.5 46.5,31" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>""")
 LOGO = svg_img(LOGO_SVG, 44)
 
@@ -357,37 +361,37 @@ h5 {{font-weight: 600; letter-spacing: -0.005em;}}
 /* header */
 .hero {{display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.75rem;}}
 .hero-title {{font-size: 1.75rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.15; color: {INK};}}
-.hero-sub {{font-size: 0.95rem; color: #9AA4B2; margin-top: 0.2rem;}}
+.hero-sub {{font-size: 0.95rem; color: light-dark(#4B5563, #9AA4B2); margin-top: 0.2rem;}}
 .verdict {{font-size: 1.35rem; line-height: 1.4; font-weight: 500; letter-spacing: -0.01em; color: {INK};
            max-width: 44ch; margin: 1.1rem 0 0.9rem 0;}}
 .verdict b {{color: {ACCENT}; font-weight: 700;}}
 
 /* KPI comparison bars (CI vs market) */
-.cmp {{margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: #9AA4B2;}}
+.cmp {{margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: light-dark(#4B5563, #9AA4B2);}}
 .cmp-row {{display: flex; align-items: center; gap: 0.4rem;}}
 .cmp-row .who {{width: 3.2rem; flex: none;}}
 .cmp-row .bar {{height: 6px; border-radius: 3px;}}
 
 /* position-for-next-month card */
-.pos {{border: 1px solid #2B3F63; background: #131C2B; border-radius: 10px; padding: 1rem 1.15rem;}}
+.pos {{border: 1px solid light-dark(#C9D3E6, #2B3F63); background: light-dark(#F3F6FB, #131C2B); border-radius: 10px; padding: 1rem 1.15rem;}}
 .pos-head {{display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;}}
 .pos-title {{font-size: 0.88rem; font-weight: 600; color: {INK};}}
 .badge {{font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 0.15rem 0.6rem; white-space: nowrap;}}
-.badge.off {{color: #7FD3A2; background: #13291D;}} .badge.on {{color: #F1A39C; background: #2E1616;}}
+.badge.off {{color: light-dark(#22543D, #7FD3A2); background: light-dark(#E3F1E8, #13291D);}} .badge.on {{color: light-dark(#8A2C2C, #F1A39C); background: light-dark(#F8E3E3, #2E1616);}}
 .pos-val {{font-size: 2.5rem; font-weight: 700; color: {ACCENT}; letter-spacing: -0.02em; line-height: 1.1;
            margin: 0.5rem 0 0.1rem 0; font-variant-numeric: tabular-nums;}}
-.pos-track {{height: 8px; background: #263247; border-radius: 4px; position: relative; margin: 0.6rem 0 0.25rem 0;}}
+.pos-track {{height: 8px; background: light-dark(#DCE3EF, #263247); border-radius: 4px; position: relative; margin: 0.6rem 0 0.25rem 0;}}
 .pos-fill {{position: absolute; top: 0; height: 8px; background: {ACCENT}; border-radius: 4px;}}
-.pos-mark {{position: absolute; top: -4px; width: 2px; height: 16px; background: #9AA4B2;}}
-.pos-scale {{display: flex; justify-content: space-between; font-size: 0.7rem; color: #9AA4B2;}}
-.pos-text {{font-size: 0.8rem; line-height: 1.5; color: #C3CAD5; margin-top: 0.6rem;}}
+.pos-mark {{position: absolute; top: -4px; width: 2px; height: 16px; background: light-dark(#4B5563, #9AA4B2);}}
+.pos-scale {{display: flex; justify-content: space-between; font-size: 0.7rem; color: light-dark(#4B5563, #9AA4B2);}}
+.pos-text {{font-size: 0.8rem; line-height: 1.5; color: light-dark(#374151, #C3CAD5); margin-top: 0.6rem;}}
 
 /* intro: what the app is about + how to use it */
 .intro {{display: grid; grid-template-columns: 1.6fr 1fr; gap: 1.5rem; margin: 1.2rem 0 0.2rem 0;
-         border: 1px solid {HAIRLINE}; border-radius: 10px; padding: 1.1rem 1.3rem; background: #12161D;}}
+         border: 1px solid {HAIRLINE}; border-radius: 10px; padding: 1.1rem 1.3rem; background: light-dark(#F7F8FA, #12161D);}}
 .intro-h {{font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: {MUTED};
            margin-bottom: 0.45rem;}}
-.intro p, .intro li {{font-size: 0.88rem; line-height: 1.6; color: #C3CAD5; margin: 0 0 0.55rem 0; max-width: 70ch;}}
+.intro p, .intro li {{font-size: 0.88rem; line-height: 1.6; color: light-dark(#374151, #C3CAD5); margin: 0 0 0.55rem 0; max-width: 70ch;}}
 .intro ul {{margin: 0; padding-left: 1.1rem;}}
 .intro b {{color: {INK}; font-weight: 600;}}
 
@@ -395,7 +399,7 @@ h5 {{font-weight: 600; letter-spacing: -0.005em;}}
 .steps {{display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; list-style: none;
          padding: 0; margin: 0.4rem 0 0 0;}}
 .steps li {{border: 1px solid {HAIRLINE}; border-top: 3px solid var(--c); border-radius: 8px; padding: 0.8rem 0.95rem;
-            font-size: 0.82rem; line-height: 1.5; color: #C3CAD5;}}
+            font-size: 0.82rem; line-height: 1.5; color: light-dark(#374151, #C3CAD5);}}
 .steps li b {{display: block; color: {INK}; margin-bottom: 0.2rem;}}
 
 /* phones and narrow windows */
@@ -405,35 +409,35 @@ h5 {{font-weight: 600; letter-spacing: -0.005em;}}
   .verdict {{font-size: 1.15rem;}}
   table.kt {{display: block; overflow-x: auto;}}
 }}
-.explain {{font-size: 0.86rem; color: #C3CAD5; line-height: 1.55; max-width: 82ch; margin: 1rem 0 1.1rem 0;}}
+.explain {{font-size: 0.86rem; color: light-dark(#374151, #C3CAD5); line-height: 1.55; max-width: 82ch; margin: 1rem 0 1.1rem 0;}}
 .explain b {{color: {INK}; font-weight: 600;}}
 
 /* strategy cards */
 .cards {{display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem;}}
-.card {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.8rem 0.9rem 0.85rem; background: #161B22;
+.card {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.8rem 0.9rem 0.85rem; background: light-dark(#FFFFFF, #161B22);
         border-top: 3px solid var(--c);}}
-.card.product {{background: #131C2B;}}
+.card.product {{background: light-dark(#F3F6FB, #131C2B);}}
 .card-head {{display: flex; align-items: center; gap: 0.5rem;}}
 .card-code {{font-weight: 700; font-size: 0.95rem; color: {INK}; letter-spacing: 0.01em;}}
 .pill {{margin-left: auto; font-size: 0.66rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
-        color: {ACCENT}; background: #1A2740; border-radius: 999px; padding: 0.1rem 0.5rem;}}
+        color: {ACCENT}; background: light-dark(#E8EDF5, #1A2740); border-radius: 999px; padding: 0.1rem 0.5rem;}}
 .card-name {{font-size: 0.76rem; color: {MUTED}; margin: 0.15rem 0 0.4rem 0;}}
-.card-text {{font-size: 0.8rem; color: #C3CAD5; line-height: 1.45;}}
+.card-text {{font-size: 0.8rem; color: light-dark(#374151, #C3CAD5); line-height: 1.45;}}
 
 /* context strip */
 .strip {{display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 1.1rem 0 0.2rem 0;}}
-.chip {{font-size: 0.75rem; color: #C3CAD5; border: 1px solid {HAIRLINE}; border-radius: 999px; padding: 0.15rem 0.6rem;
-        background: #161B22; font-variant-numeric: tabular-nums;}}
-.chip.warn {{border-color: #6B4A26; background: #2A1F12; color: #F0B37A;}}
+.chip {{font-size: 0.75rem; color: light-dark(#374151, #C3CAD5); border: 1px solid {HAIRLINE}; border-radius: 999px; padding: 0.15rem 0.6rem;
+        background: light-dark(#FFFFFF, #161B22); font-variant-numeric: tabular-nums;}}
+.chip.warn {{border-color: light-dark(#E7C9A5, #6B4A26); background: light-dark(#FBF5EC, #2A1F12); color: light-dark(#8A4B12, #F0B37A);}}
 
 /* KPI tiles */
 .kpis {{display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; margin: 0.9rem 0 1.4rem 0;}}
-.kpi {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.85rem 1rem; background: #161B22;}}
+.kpi {{border: 1px solid {HAIRLINE}; border-radius: 8px; padding: 0.85rem 1rem; background: light-dark(#FFFFFF, #161B22);}}
 .kpi-label {{font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: {MUTED};}}
 .kpi-value {{font-size: 1.9rem; font-weight: 600; color: {INK}; letter-spacing: -0.02em; line-height: 1.2;
              margin-top: 0.25rem; font-variant-numeric: tabular-nums;}}
 .kpi-sub {{font-size: 0.78rem; color: {MUTED}; margin-top: 0.15rem; font-variant-numeric: tabular-nums;}}
-.good {{color: #5CC08A; font-weight: 600;}} .bad {{color: #E7837B; font-weight: 600;}}
+.good {{color: light-dark(#22734A, #5CC08A); font-weight: 600;}} .bad {{color: light-dark(#A23B3B, #E7837B); font-weight: 600;}}
 
 /* tables */
 table.kt, table.kt tr, table.kt th, table.kt td {{border-left: none !important; border-right: none !important;
@@ -442,12 +446,12 @@ table.kt {{border: none !important; margin: 0.3rem 0 0.2rem 0;}}
 .stApp h5 {{font-size: 1.05rem; font-weight: 600; color: {INK}; padding-top: 0.6rem;}}
 table.kt {{width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums;}}
 table.kt th {{font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: {MUTED};
-             text-align: right; padding: 0.55rem 0.8rem; border-bottom: 1px solid #343C48; white-space: nowrap;}}
+             text-align: right; padding: 0.55rem 0.8rem; border-bottom: 1px solid light-dark(#D1D5DB, #343C48); white-space: nowrap;}}
 table.kt th:first-child, table.kt td:first-child {{text-align: left;}}
-table.kt td {{padding: 0.6rem 0.8rem; border-bottom: 1px solid #1E242D; text-align: right; color: {INK};}}
+table.kt td {{padding: 0.6rem 0.8rem; border-bottom: 1px solid light-dark(#F0F1F3, #1E242D); text-align: right; color: {INK};}}
 table.kt td.lab {{font-weight: 500;}}
 table.kt td.lab span.ex {{display: block; font-size: 0.74rem; font-weight: 400; color: {MUTED};}}
-table.kt .hl {{background: #131C2B;}}
+table.kt .hl {{background: light-dark(#F3F6FB, #131C2B);}}
 table.kt th.grp {{text-align: center; border-bottom: 1px solid {HAIRLINE};}}
 table.kt th.sub {{font-weight: 500; text-transform: none; letter-spacing: 0; font-size: 0.74rem;}}
 .dot {{display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 0.35rem; vertical-align: 1px;}}
@@ -465,6 +469,9 @@ section[data-testid="stSidebar"] {{background: {SURFACE}; border-right: 1px soli
 </style>""", unsafe_allow_html=True)
 
 
+GRID, GRID_LINE = "rgba(128,128,128,0.16)", "rgba(128,128,128,0.45)"   # neutral: fine on light and dark
+
+
 def show_fig(fig, height=None, legend_bottom=False):
     """One chart style for the whole app: quiet grid, title above the chart, legend on top."""
     title = fig.layout.title.text
@@ -472,20 +479,18 @@ def show_fig(fig, height=None, legend_bottom=False):
         st.markdown(f'<div class="chart-title">{title}</div>', unsafe_allow_html=True)
         fig.update_layout(title=None)
     fig.update_layout(
-        font=dict(family=FONT, size=12, color="#C3CAD5"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=FONT, size=12), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom", font=dict(size=11),
                     bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(font=dict(family=FONT, size=12), bgcolor="#161B22", bordercolor=HAIRLINE),
+        hoverlabel=dict(font=dict(family=FONT, size=12)),
         margin=dict(l=10, r=10, t=56, b=10), **({"height": height} if height else {}))
     if legend_bottom:
         fig.update_layout(legend=dict(y=-0.08, yanchor="top"), margin=dict(t=60, b=40))
-    fig.update_xaxes(showgrid=False, showline=True, linecolor="#343C48", ticks="outside", tickcolor="#343C48",
-                     zeroline=False, title_font=dict(size=12, color=MUTED))
-    fig.update_yaxes(gridcolor="#1E242D", zeroline=False, showline=False, automargin=True,
-                     title_font=dict(size=12, color=MUTED))
-    fig.update_xaxes(automargin=True)
-    fig.update_annotations(font=dict(family=FONT, size=12, color="#C3CAD5"))
-    st.plotly_chart(fig, width="stretch", theme=None, config={"displayModeBar": False})
+    fig.update_xaxes(showgrid=False, showline=True, linecolor=GRID_LINE, ticks="outside", tickcolor=GRID_LINE,
+                     zeroline=False, automargin=True)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, showline=False, automargin=True)
+    fig.update_annotations(font=dict(family=FONT, size=12))
+    st.plotly_chart(fig, width="stretch", theme="streamlit", config={"displayModeBar": False})
 
 
 # =====================================================================================
@@ -531,7 +536,9 @@ with adv:
 st.sidebar.button("Reset to base case", on_click=reset_settings, width="stretch", key="reset_btn",
                   disabled=n_changed == 0)
 st.sidebar.markdown('<div class="sb-foot">Base case: 12% target volatility · 1.5× cap · crash indicator on · '
-                    '25 bps trading cost · 0.05% market fee · value-weighted.</div>', unsafe_allow_html=True)
+                    '25 bps trading cost · 0.05% market fee · value-weighted.<br><br>'
+                    '<b>Light or dark:</b> open the ⋮ menu at the top right → Settings → Theme.</div>',
+                    unsafe_allow_html=True)
 
 try:
     mom_m, mom_d, ff_m, ff_d, sources = load_data(weighting)
@@ -619,9 +626,9 @@ fee_m = market_fee / 100 / 12                                     # monthly inde
 tot["Market net"], ex["Market net"] = tot["Market"] - fee_m, ex["Market"] - fee_m
 tot["T-bills"], ex["T-bills"] = rf_m.loc[idx], 0.0
 
-COLORS = {"CI net": SERIES["CI"], "CI": "#4E6FA3", "CVOL net": SERIES["CVOL"], "CVOL": "#9C6E4A",
-          "MOM net": SERIES["MOM"], "MOM": "#3C7F75", "Market net": SERIES["Market"], "Market": "#5F6875",
-          "T-bills": "#5B6472"}
+COLORS = {"CI net": SERIES["CI"], "CI": "rgba(76,123,217,0.5)", "CVOL net": SERIES["CVOL"], "CVOL": "rgba(217,130,43,0.5)",
+          "MOM net": SERIES["MOM"], "MOM": "rgba(47,163,148,0.5)", "Market net": SERIES["Market"],
+          "Market": "rgba(139,149,163,0.55)", "T-bills": "rgba(139,149,163,0.4)"}
 DASH = {"Market net": "dash", "Market": "dash", "T-bills": "dash", "CI": "dot", "CVOL": "dot", "MOM": "dot"}
 NETS = ["CI net", "CVOL net", "MOM net", "Market net"]          # main comparison: everything after costs
 GROSS = ["CI", "CVOL", "MOM", "Market"]                         # before costs
@@ -707,7 +714,7 @@ def kpi_cmp(label, ci_v, mk_v, fmt, tip):
     return (f'<div class="kpi" title="{tip}"><div class="kpi-label">{label}</div>'
             f'<div class="kpi-value">{neg(fmt.format(ci_v))}</div><div class="cmp">'
             f'<div class="cmp-row"><span class="who">CI</span>{bar(ci_v, SERIES["CI"])}<span style="width:3.6rem"></span></div>'
-            f'<div class="cmp-row"><span class="who">Market</span>{bar(mk_v, "#6B7585")}'
+            f'<div class="cmp-row"><span class="who">Market</span>{bar(mk_v, SERIES["Market"])}'
             f'<span style="width:3.6rem;text-align:right">{neg(fmt.format(mk_v))}</span></div></div></div>')
 
 
@@ -747,12 +754,12 @@ def position_card():
     badge = '<span class="badge on">Crash warning on</span>' if crash_on else '<span class="badge off">Crash warning off</span>'
     return (f'<div class="pos"><div class="pos-head"><span class="pos-title">CI position for {nxt.strftime("%B %Y")}'
             f'</span>{badge}</div><div class="pos-val">{abs(w_):.2f}×</div>'
-            f'<div style="font-size:0.8rem;color:#C3CAD5">{side}</div>'
+            f'<div style="font-size:0.8rem;color:light-dark(#374151, #C3CAD5)">{side}</div>'
             f'<div class="pos-track"><div class="pos-fill" style="width:{min(abs(w_) / top, 1) * 100:.1f}%"></div>{mark}</div>'
             f'<div class="pos-scale"><span>0</span><span>1.0× = plain momentum</span>'
             f'<span>{"cap " + f"{cap:.1f}×" if cap is not None else f"{top:.1f}×"}</span></div>'
             f'<div class="pos-text">{vol_txt} {crash_txt}</div>'
-            f'<div class="pos-text" style="color:#9AA4B2;margin-top:0.4rem">Uses data through '
+            f'<div class="pos-text" style="color:light-dark(#4B5563, #9AA4B2);margin-top:0.4rem">Uses data through '
             f'{last_month.strftime("%b %Y")}, whatever sample period is selected.</div></div>')
 
 
@@ -921,14 +928,14 @@ with tab4:
                                         "Forecast momentum risk (volatility per year)"])
     if use_crash:
         for a_, b_ in crash_spans(sig.loc[idx, "crash"]):   # one shaded band per run of warning months
-            fig.add_vrect(x0=a_.to_timestamp(), x1=b_.to_timestamp(how="end"), fillcolor=ACCENT, opacity=0.22,
+            fig.add_vrect(x0=a_.to_timestamp(), x1=b_.to_timestamp(how="end"), fillcolor=SERIES["CI"], opacity=0.16,
                           line_width=0, row="all", col=1)
     fig.add_trace(go.Scatter(x=t, y=W["CI"], name="CI position", line=dict(color=COLORS["CI net"], width=1.3)), row=1, col=1)
     fig.add_trace(go.Scatter(x=t, y=W["CVOL"], name="CVOL position", line=dict(color=COLORS["CVOL"], width=1, dash="dot")),
                   row=1, col=1)
-    fig.add_hline(y=1, line=dict(color="#6B7585", dash="dash", width=1), row=1, col=1)
-    fig.add_hline(y=0, line=dict(color="#343C48", width=1), row=1, col=1)
-    fig.add_trace(go.Scatter(x=t, y=sig.loc[idx, "sigma_hat"], name="Forecast volatility", line=dict(color="#9AA4B2", width=1)),
+    fig.add_hline(y=1, line=dict(color=GRID_LINE, dash="dash", width=1), row=1, col=1)
+    fig.add_hline(y=0, line=dict(color=GRID_LINE, width=1), row=1, col=1)
+    fig.add_trace(go.Scatter(x=t, y=sig.loc[idx, "sigma_hat"], name="Forecast volatility", line=dict(color=SERIES["Market"], width=1)),
                   row=2, col=1)
     show_fig(fig, 600, legend_bottom=True)
 
@@ -955,7 +962,7 @@ with tab5:
         fig.add_trace(go.Scatter(x=grid, y=v, name=NAMES[s], line=dict(color=COLORS[f"{s} net"], width=2.4 if s == "CI" else 1.6)))
     fig.add_hline(y=mkt_sr, line=dict(color=COLORS["Market net"], dash="dash", width=1.2),
                   annotation_text=f"Market Sharpe {mkt_sr:.2f}", annotation_position="top right")
-    fig.add_vline(x=tc_bps, line=dict(color="#6B7585", dash="dot", width=1), annotation_text=f"your setting: {tc_bps} bps")
+    fig.add_vline(x=tc_bps, line=dict(color=GRID_LINE, dash="dot", width=1), annotation_text=f"your setting: {tc_bps} bps")
     fig.update_layout(xaxis_title="Trading cost (bps per trade, 1 bp = 0.01 %)", yaxis_title="Sharpe ratio")
     show_fig(fig, 430)
     be = break_even(grid, curves["CI"], mkt_sr)
