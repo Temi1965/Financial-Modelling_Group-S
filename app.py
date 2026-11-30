@@ -29,7 +29,7 @@ import requests
 import streamlit as st
 from plotly.subplots import make_subplots
 
-st.set_page_config(page_title="Risk-Managed Momentum", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Crash-Managed Momentum", page_icon="🛡️", layout="wide")
 
 # =====================================================================================
 # 1. Data: Kenneth R. French Data Library
@@ -266,11 +266,79 @@ def cum(r):
 
 
 # =====================================================================================
-# 3. Sidebar controls
+# 3. Look and feel: logo, icons and small styles (all embedded, no extra files needed)
 # =====================================================================================
-st.sidebar.title("Strategy settings")
-weighting = st.sidebar.radio("Decile portfolios", ["Value-weighted", "Equal-weighted"],
-                             help="The product uses value-weighted deciles, as in the thesis.")
+import base64
+
+
+def svg_img(svg, height):
+    """Turn an SVG string into an <img> tag (base64), so no image files are needed."""
+    b64 = base64.b64encode(svg.encode()).decode()
+    return f'<img src="data:image/svg+xml;base64,{b64}" height="{height}" style="vertical-align:middle">'
+
+
+LOGO_SVG = ("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#257de0"/><stop offset="1" stop-color="#1F3864"/></linearGradient></defs>
+<path d="M32 3 L56 12 V30 C56 45 46 56 32 61 C18 56 8 45 8 30 V12 Z" fill="url(#g)"/>
+<polyline points="16,42 26,32 33,38 47,22" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="39,21 48,21 48,30" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>""")
+LOGO = svg_img(LOGO_SVG, 64)
+
+
+def icon(body, color):
+    return svg_img(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="19" fill="{color}"/>'
+                   f'<g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>', 38)
+
+
+ICONS = {   # simple white line icons on coloured circles
+    "MOM": icon('<polyline points="10,27 17,20 22,24 30,13"/><polyline points="24,13 30,13 30,19"/>', "#00b894"),
+    "CVOL": icon('<path d="M9 20 C12 12 15 12 18 20 S24 28 27 20 S31 14 32 18"/><line x1="8" y1="29" x2="32" y2="29"/>', "#f47230"),
+    "CI": icon('<path d="M20 9 L29 12.5 V20 C29 25.5 25 29.5 20 31 C15 29.5 11 25.5 11 20 V12.5 Z"/><polyline points="16,20 19,23 24,17"/>', "#1F3864"),
+    "Market": icon('<line x1="11" y1="29" x2="29" y2="29"/><line x1="14" y1="27" x2="14" y2="19"/><line x1="20" y1="27" x2="20" y2="13"/><line x1="26" y1="27" x2="26" y2="16"/>', "#666666"),
+}
+
+st.markdown("""
+<style>
+.hero-title {font-size: 2.4rem; font-weight: 800; line-height: 1.1; margin: 0;}
+.hero-sub {font-size: 1.1rem; opacity: 0.75; margin: 0.2rem 0 0 0;}
+.explain {font-size: 0.86rem; opacity: 0.85; line-height: 1.45; margin-top: 0.6rem;}
+.card {border: 1px solid rgba(128,128,128,0.25); border-radius: 12px; padding: 0.7rem 0.8rem; height: 100%;
+       background: rgba(128,128,128,0.06);}
+.card-head {display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.3rem;}
+.card-code {font-weight: 800; font-size: 1.0rem; line-height: 1.1;}
+.card-name {font-size: 0.78rem; opacity: 0.7;}
+.card-text {font-size: 0.8rem; opacity: 0.85; line-height: 1.35;}
+.small-note {font-size: 0.78rem; opacity: 0.7;}
+</style>""", unsafe_allow_html=True)
+
+# =====================================================================================
+# 4. Sidebar: the main controls first, everything else under "Advanced settings"
+# =====================================================================================
+st.sidebar.markdown(svg_img(LOGO_SVG, 30) + " &nbsp;<b>Your settings</b>", unsafe_allow_html=True)
+st.sidebar.caption("Move the sliders and every chart and table updates instantly.")
+main_box = st.sidebar.container()
+
+
+def reset_settings():
+    for key in [k for k in st.session_state if str(k).startswith("w_")]:
+        del st.session_state[key]
+
+
+adv = st.sidebar.expander("⚙️ Advanced settings")
+
+with adv:
+    weighting = st.radio("Decile portfolios", ["Value-weighted", "Equal-weighted"], key="w_weight",
+                         help="The product uses value-weighted deciles, as in the thesis.")
+    uncapped = st.toggle("No leverage cap (as in the thesis)", value=False, key="w_uncapped")
+    replacement = st.slider("Replacement rate at the monthly re-sort (%)", 30, 100, 70, 5, key="w_repl",
+                            help="Assumed share of each decile leg sold and replaced each month. Base case: 70 %.") / 100
+    market_fee = st.slider("Market index-fund fee (% per year)", 0.0, 0.20, 0.05, 0.01, key="w_fee",
+                           help="Charged to the market benchmark, as if held through a low-cost index fund "
+                                "(typical: 0.03–0.10 %). Base case: 0.05 %.")
+    vol_window = st.number_input("Volatility window (trading days)", 21, 504, 126, 21, key="w_volw")
+    beta_window = st.number_input("Beta window (trading days)", 21, 504, 126, 21, key="w_betaw")
+    bear_months = st.number_input("Bear-market look-back (months)", 6, 60, 24, 6, key="w_bear")
 
 try:
     mom_m, mom_d, ff_m, ff_d, sources = load_data(weighting)
@@ -293,49 +361,30 @@ mkt_ex_d = ff_d["Mkt-RF"]
 
 last_month = min(wml_m.index[-1], mkt_m.index[-1])
 months = [str(p) for p in pd.period_range("1929-02", last_month, freq="M")]
-start_str, end_str = st.sidebar.select_slider(
-    "Sample period", options=months, value=(months[0], months[-1]),
-    help="1929-02 is the first month in which all signals exist (as in the thesis).",
-)
-
-st.sidebar.subheader("Allocation rule")
-sigma_target = st.sidebar.slider("Target volatility (annual, %)", 4, 30, 12, 1,
-                                 help="σ_target for CVOL (Constant-Volatility momentum) and CI (Crash-Indicator "
-                                      "momentum). Notebook default: 12 %.") / 100
-uncapped = st.sidebar.toggle("No leverage cap (as in the thesis)", value=False)
-cap = None if uncapped else st.sidebar.slider(
-    "Leverage cap |w|", 0.5, 3.0, 1.5, 0.1,
-    help="Maximum weight on each leg. 1.5 means at most 150 % long and 150 % short (300 % gross). Product: 1.5.")
-use_crash = st.sidebar.toggle("Crash indicator on", value=True,
-                              help="Off: CI (Crash-Indicator momentum) never flips its sign, so it becomes identical to "
-                                   "CVOL (Constant-Volatility momentum).")
-
-st.sidebar.subheader("Trading costs")
-tc_bps = st.sidebar.slider("Trading cost (bps = basis points, one-way, both legs)", 0, 100, 25, 1,
-                           help="1 bp = 0.01 %. Charged on all notional traded by MOM, CVOL and CI. "
-                                "Notebook base case: 25 bps.")
-replacement = st.sidebar.slider("Replacement rate at the monthly re-sort (%)", 30, 100, 70, 5,
-                                help="Assumed share of each decile leg sold and replaced each month. "
-                                     "Notebook base case: 70 %.") / 100
-
-market_fee = st.sidebar.slider("Market index-fund fee (% per year)", 0.0, 0.20, 0.05, 0.01,
-                               help="Expense ratio charged to the market benchmark, as if held through a low-cost "
-                                    "index fund (typical: 0.03–0.10 %). Notebook assumption: 0.05 %.")
-
-with st.sidebar.expander("Advanced signal settings"):
-    vol_window = st.number_input("Volatility window (trading days)", 21, 504, 126, 21)
-    beta_window = st.number_input("Beta window (trading days)", 21, 504, 126, 21)
-    bear_months = st.number_input("Bear-market look-back (months)", 6, 60, 24, 6)
+with main_box:
+    start_str, end_str = st.select_slider(
+        "📅 Sample period", options=months, value=(months[0], months[-1]), key="w_period",
+        help="1929-02 is the first month in which all signals exist (as in the thesis).")
+    sigma_target = st.slider("🎯 Target volatility (% per year)", 4, 30, 12, 1, key="w_sigma",
+                             help="The risk level CVOL and CI aim for. Base case: 12 %.") / 100
+    cap = None if uncapped else st.slider(
+        "⚖️ Leverage cap", 0.5, 3.0, 1.5, 0.1, key="w_cap",
+        help="Maximum position on each side. 1.5 = at most 150 % long and 150 % short. Base case: 1.5.")
+    tc_bps = st.slider("💸 Trading cost (bps per trade)", 0, 100, 25, 1, key="w_tc",
+                       help="1 bp (basis point) = 0.01 %. Charged on everything traded, on both legs. Base case: 25 bps.")
+    use_crash = st.toggle("🛡️ Crash indicator on", value=True, key="w_crash",
+                          help="Off: CI never flips its position, so it becomes the same as CVOL.")
+    st.button("↺ Reset to base case", on_click=reset_settings)
 
 # =====================================================================================
-# 4. Run the backtest
+# 5. Run the backtest
 # =====================================================================================
 sig = build_signals(wml_d, wml_m, mkt_m, mkt_ex_d, int(vol_window), int(beta_window), int(bear_months))
 start, end = pd.Period(start_str, "M"), pd.Period(end_str, "M")
 idx = wml_m.loc[start:end].index
 idx = idx[sig.loc[idx, "sigma_hat"].notna().values]           # drop months without a volatility forecast
 if len(idx) < 24:
-    st.warning("Please choose a sample period of at least 24 months with available signals.")
+    st.warning("Please choose a sample period of at least 24 months.")
     st.stop()
 
 W = make_weights(sig, idx, sigma_target, cap, use_crash)
@@ -352,194 +401,225 @@ tot["Market net"], ex["Market net"] = tot["Market"] - fee_m, ex["Market"] - fee_
 tot["T-bills"], ex["T-bills"] = rf_m.loc[idx], 0.0
 
 COLORS = {"CI net": "#1F3864", "CI": "#257de0", "CVOL net": "#f47230", "CVOL": "#f47230",
-          "MOM net": "#00b894", "MOM": "#00b894", "Market net": "#444444", "Market": "#999999", "T-bills": "#b0b0b0"}
+          "MOM net": "#00b894", "MOM": "#00b894", "Market net": "#666666", "Market": "#999999", "T-bills": "#b0b0b0"}
 DASH = {"Market net": "dash", "Market": "dash", "T-bills": "dash", "CI": "dot", "CVOL": "dot", "MOM": "dot"}
 NETS = ["CI net", "CVOL net", "MOM net", "Market net"]          # main comparison: everything after costs
-GROSS = ["CI", "CVOL", "MOM", "Market"]                         # before costs, for attribution
-STRATS_ALL = NETS + GROSS + ["T-bills"]
+GROSS = ["CI", "CVOL", "MOM", "Market"]                         # before costs
 FEE_TXT = f"{market_fee:.2f} % p.a. index-fund fee"
-LABELS = {   # series codes -> full names
-    "CI net": "CI net (Crash-Indicator momentum, after trading costs)",
-    "CVOL net": "CVOL net (Constant-Volatility momentum, after trading costs)",
-    "MOM net": "MOM net (plain Momentum, after trading costs)",
-    "Market net": f"Market net (US stock market index fund, after {FEE_TXT})",
-    "CI": "CI gross (Crash-Indicator momentum, before costs)",
-    "CVOL": "CVOL gross (Constant-Volatility momentum, before costs)",
-    "MOM": "MOM gross (plain Momentum, before costs)",
-    "Market": "Market gross (CRSP value-weighted US stock market, no fee)",
-    "T-bills": "T-bills (one-month US Treasury bills, risk-free rate)",
+LABELS = {   # series codes -> full names (legends, hover)
+    "CI net": "CI – Crash-Indicator momentum (after costs)",
+    "CVOL net": "CVOL – Constant-Volatility momentum (after costs)",
+    "MOM net": "MOM – plain Momentum (after costs)",
+    "Market net": "Market – US stock index fund (after fee)",
+    "CI": "CI – Crash-Indicator momentum (before costs)",
+    "CVOL": "CVOL – Constant-Volatility momentum (before costs)",
+    "MOM": "MOM – plain Momentum (before costs)",
+    "Market": "Market – US stock market (no fee)",
+    "T-bills": "T-bills – one-month US Treasury bills (cash)",
 }
-NAMES = {"CI": "CI (Crash-Indicator momentum)", "CVOL": "CVOL (Constant-Volatility momentum)", "MOM": "MOM (plain Momentum)"}
+SHORT = {   # compact column headers for tables
+    "CI net": "🛡️ CI", "CVOL net": "〰️ CVOL", "MOM net": "🚀 MOM", "Market net": "🏛️ Market",
+    "CI": "CI (gross)", "CVOL": "CVOL (gross)", "MOM": "MOM (gross)", "Market": "Market (gross)",
+}
+NAMES = {"CI": "CI (Crash-Indicator)", "CVOL": "CVOL (Constant-Volatility)", "MOM": "MOM (plain Momentum)"}
 
 # =====================================================================================
-# 5. Page
+# 6. Page
 # =====================================================================================
-st.title("Risk-Managed Momentum: MOM (Momentum), CVOL (Constant-Volatility) and CI (Crash-Indicator) strategies")
-st.caption(
-    f"Backtest {idx[0]} to {idx[-1]} ({len(idx)} months, {len(idx) / 12:.1f} years) · "
-    f"{weighting.lower()} deciles · target vol {sigma_target:.0%} · "
-    f"cap {'none' if cap is None else f'|w| ≤ {cap:.1f}'} · crash indicator {'on' if use_crash else 'off'} · "
-    f"costs {tc_bps} bps (basis points) one-way on both legs · replacement {replacement:.0%} · market after {FEE_TXT}. "
-    "'net' = after costs (strategies: trading costs; market: index-fund fee); 'gross' = before costs."
-)
-if not use_crash:
-    st.info("The crash indicator is switched off, so CI (Crash-Indicator momentum) never reverses its position "
-            "and equals CVOL (Constant-Volatility momentum).")
+h1, h2 = st.columns([1, 14], vertical_alignment="center")
+h1.markdown(LOGO, unsafe_allow_html=True)
+h2.markdown('<div class="hero-title">Crash-Managed Momentum</div>'
+            '<div class="hero-sub">Ride the winners, dodge the crashes: a US momentum strategy with volatility '
+            'control and a crash warning signal.</div>', unsafe_allow_html=True)
+
+st.markdown(
+    '<div class="explain"><b>What we did.</b> Every month we buy the 10 % of US stocks that rose most over the past '
+    'year (“winners”) and short-sell the 10 % that fell most (“losers”); this long-short return is called '
+    '<b>WML</b> (Winners Minus Losers). Momentum earns high returns but suffers rare, violent crashes, usually '
+    'when the market rebounds after a bear market. We add two safety rules: we scale the position so its risk '
+    'stays near a target, and we flip the position when a crash warning is on. We backtest from 1929 on data '
+    'from the Kenneth R. French Data Library, after trading costs, and compare with simply holding the US stock '
+    'market.</div>', unsafe_allow_html=True)
+
+cards = [
+    ("MOM", "Momentum", "The plain strategy: always long winners and short losers, same size every month."),
+    ("CVOL", "Constant-Volatility momentum", "MOM, but the position is shrunk when momentum has been risky and "
+                                             "enlarged when it has been calm, to keep risk near the target."),
+    ("CI", "Crash-Indicator momentum · our product", "CVOL plus a crash warning: after a bear market, when the "
+                                                     "market bounces back, the position is reversed."),
+    ("Market", "US stock market benchmark", "What an investor gets from a low-cost index fund holding the whole "
+                                            "US stock market (after a small fund fee)."),
+]
+cc = st.columns(4)
+for col, (code, name, text) in zip(cc, cards):
+    col.markdown(f'<div class="card"><div class="card-head">{ICONS[code]}<div><div class="card-code">{code}</div>'
+                 f'<div class="card-name">{name}</div></div></div><div class="card-text">{text}</div></div>',
+                 unsafe_allow_html=True)
+
+st.markdown(
+    f'<div class="small-note" style="margin-top:0.6rem">Showing {idx[0]} to {idx[-1]} ({len(idx) / 12:.0f} years) · '
+    f'all results <b>after costs</b>: strategies pay {tc_bps} bps per trade, the market pays a {FEE_TXT}.'
+    + ('' if use_crash else ' · <b>Crash indicator is off</b>, so CI = CVOL.') + '</div>', unsafe_allow_html=True)
 
 T_all = perf_table(tot, ex, NETS + GROSS)
 
-# headline numbers for the product (CI net)
-k = st.columns(5)
-k[0].metric("CI net (Crash-Indicator, after costs) – Sharpe ratio", f"{T_all.loc['Sharpe ratio', 'CI net']:.2f}",
-            f"{T_all.loc['Sharpe ratio', 'CI net'] - T_all.loc['Sharpe ratio', 'Market net']:+.2f} vs market (net)")
-k[1].metric("CI net – CAGR (Compound Annual Growth Rate)", f"{T_all.loc['CAGR', 'CI net']:.2%}",
-            f"{T_all.loc['CAGR', 'CI net'] - T_all.loc['CAGR', 'Market net']:+.2%} vs market (net)")
-k[2].metric("CI net – volatility", f"{T_all.loc['Ann. volatility', 'CI net']:.2%}")
-k[3].metric("CI net – max drawdown", f"{T_all.loc['Max drawdown', 'CI net']:.1%}",
-            f"market (net) {T_all.loc['Max drawdown', 'Market net']:.1%}", delta_color="off")
-k[4].metric("Crash indicator on", f"{int(sig.loc[idx, 'crash'].sum()) if use_crash else 0} months",
-            f"{sig.loc[idx, 'crash'].mean():.1%} of sample" if use_crash else "switched off", delta_color="off")
+# headline numbers
+st.write("")
+k = st.columns(4)
+k[0].metric("🛡️ CI Sharpe ratio", f"{T_all.loc['Sharpe ratio', 'CI net']:.2f}",
+            f"{T_all.loc['Sharpe ratio', 'CI net'] - T_all.loc['Sharpe ratio', 'Market net']:+.2f} vs market",
+            help="Return above cash per unit of risk. Higher is better.")
+k[1].metric("📈 CI return per year", f"{T_all.loc['CAGR', 'CI net']:.1%}",
+            f"{T_all.loc['CAGR', 'CI net'] - T_all.loc['CAGR', 'Market net']:+.1%} vs market",
+            help="CAGR (Compound Annual Growth Rate), after costs.")
+k[2].metric("🌊 CI volatility", f"{T_all.loc['Ann. volatility', 'CI net']:.1%}",
+            f"{T_all.loc['Ann. volatility', 'CI net'] - T_all.loc['Ann. volatility', 'Market net']:+.1%} vs market",
+            delta_color="inverse", help="How much returns swing per year. Lower is calmer.")
+k[3].metric("📉 CI worst fall", f"{T_all.loc['Max drawdown', 'CI net']:.1%}",
+            f"market {T_all.loc['Max drawdown', 'Market net']:.1%}", delta_color="off",
+            help="Max drawdown: the largest drop from a peak to a later low.")
 
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
-    ["Cumulative returns", "Performance table", "Crash periods", "Exposure & signals", "Cost sensitivity",
-     "Method & data"])
+    ["📈 Growth of $1", "📊 Key numbers", "💥 Crash periods", "🎚️ Position & signals", "💸 Cost check",
+     "📘 Method & data"])
 
 # ---------------- Tab 1: cumulative returns ----------------
 with tab1:
-    c1, c2 = st.columns([3, 1])
-    chosen = c1.multiselect("Series", STRATS_ALL, default=NETS + ["T-bills"], format_func=lambda x: LABELS[x],
-                            help="Default: everything after costs, for a like-for-like comparison. Add 'gross' "
-                                 "series to see results before costs.")
-    log = c2.toggle("Log scale", value=True)
+    c1, c2 = st.columns([4, 1])
+    chosen = c1.multiselect("Lines to show", NETS + GROSS + ["T-bills"], default=NETS,
+                            format_func=lambda x: LABELS[x])
+    log = c2.toggle("Log scale", value=True, help="Log scale makes long histories easier to compare.")
     fig = go.Figure()
     for s in chosen:
         c = cum(tot[s])
         fig.add_trace(go.Scatter(
-            x=c.index.to_timestamp(how="end"), y=c.values, name=f"{LABELS[s]}: ${c.iloc[-1]:,.2f}",
-            line=dict(color=COLORS[s], width=3 if s == "CI net" else 1.6, dash=DASH.get(s, "solid")),
+            x=c.index.to_timestamp(how="end"), y=c.values, name=f"{LABELS[s]}: ${c.iloc[-1]:,.0f}",
+            line=dict(color=COLORS[s], width=3.2 if s == "CI net" else 1.6, dash=DASH.get(s, "solid")),
             hovertemplate="%{x|%b %Y}: $%{y:,.2f}<extra>" + s + "</extra>"))
-    fig.update_layout(title=f"Value of $1 invested, {idx[0]} to {idx[-1]}", height=520,
+    fig.update_layout(title=f"What $1 invested in {idx[0]} would be worth", height=500,
                       yaxis_type="log" if log else "linear", yaxis_title="Value of $1",
                       legend=dict(orientation="h", y=-0.15), margin=dict(t=50, b=10), hovermode="x unified")
     st.plotly_chart(fig, width="stretch")
 
-    dd = go.Figure()
-    for s in [x for x in chosen if x != "T-bills"]:
-        w_ = cum(tot[s])
-        d = w_ / w_.cummax() - 1
-        dd.add_trace(go.Scatter(x=d.index.to_timestamp(how="end"), y=d.values * 100,
-                                name=f"{LABELS[s]}: max {d.min():.0%}",
-                                line=dict(color=COLORS[s], width=1.4, dash=DASH.get(s, "solid"))))
-    dd.update_layout(title="Drawdown from previous peak (%)", height=360, yaxis_title="%",
-                     legend=dict(orientation="h", y=-0.2), margin=dict(t=50, b=10))
-    st.plotly_chart(dd, width="stretch")
+    with st.expander("Show drawdowns (falls from previous peak)"):
+        dd = go.Figure()
+        for s in [x for x in chosen if x != "T-bills"]:
+            w_ = cum(tot[s])
+            d = w_ / w_.cummax() - 1
+            dd.add_trace(go.Scatter(x=d.index.to_timestamp(how="end"), y=d.values * 100,
+                                    name=f"{LABELS[s]}: max {d.min():.0%}",
+                                    line=dict(color=COLORS[s], width=1.4, dash=DASH.get(s, "solid"))))
+        dd.update_layout(height=340, yaxis_title="%", legend=dict(orientation="h", y=-0.2), margin=dict(t=20, b=10))
+        st.plotly_chart(dd, width="stretch")
 
-# ---------------- Tab 2: performance table ----------------
+# ---------------- Tab 2: key numbers ----------------
+KEY_ROWS = {   # measure -> (short label, explanation, format)
+    "CAGR": ("Return per year", "CAGR: Compound Annual Growth Rate", "{:.1%}"),
+    "Ann. volatility": ("Volatility", "how much returns swing per year", "{:.1%}"),
+    "Sharpe ratio": ("Sharpe ratio", "return above cash per unit of risk", "{:.2f}"),
+    "Max drawdown": ("Max drawdown", "largest fall from a peak", "{:.1%}"),
+    "Alpha (ann.)": ("Alpha", "extra return per year not explained by the market, CAPM", "{:.2%}"),
+    "Beta": ("Beta", "sensitivity to the stock market", "{:.2f}"),
+}
+
+
+def key_table(T, cols):
+    out = pd.DataFrame({SHORT[c]: [f.format(T.loc[m, c]) for m, (_, _, f) in KEY_ROWS.items()] for c in cols})
+    out.index = [f"{lab} ({expl})" for lab, expl, _ in KEY_ROWS.values()]
+    return out
+
+
 with tab2:
-    st.subheader("Performance after costs (net) and before costs (gross)")
-    st.markdown(
-        f"**Net** columns: MOM, CVOL and CI after {tc_bps} bps (basis points) one-way trading costs on both legs, "
-        f"and the market after a {FEE_TXT}, so all four are compared like for like. **Gross** columns are before "
-        "costs. Sharpe ratio uses excess returns over T-bills (one-month Treasury bills); alpha and beta come from a "
-        "CAPM (Capital Asset Pricing Model) regression on the gross market excess return.")
-    st.dataframe(show(T_all), width="stretch", height=560)
-
-    st.markdown("**Average monthly turnover** (notional traded per $ of capital, both legs)")
-    st.dataframe(pd.DataFrame({NAMES[s]: [f"{traded[s].mean():.2f}"] for s in ["CI", "CVOL", "MOM"]},
-                              index=["Turnover"]), width="stretch")
+    st.markdown("##### Key numbers after costs")
+    st.dataframe(key_table(T_all, NETS), width="stretch")
+    st.markdown('<div class="small-note">🛡️ CI = Crash-Indicator momentum · 〰️ CVOL = Constant-Volatility momentum · '
+                '🚀 MOM = plain Momentum · 🏛️ Market = US stock index fund. Strategies after '
+                f'{tc_bps} bps trading costs; market after a {FEE_TXT}. Alpha and beta from a CAPM (Capital Asset '
+                'Pricing Model) regression on the market.</div>', unsafe_allow_html=True)
+    if st.toggle("Also show results before costs (gross)"):
+        st.dataframe(key_table(T_all, GROSS), width="stretch")
+    with st.expander("Full statistics table (all measures)"):
+        st.dataframe(show(T_all), width="stretch")
     st.download_button(
-        "Download monthly backtest (CSV)",
+        "⬇️ Download monthly backtest (CSV)",
         pd.concat([W.add_prefix("w_"), sig.loc[idx], tot.add_prefix("ret_")], axis=1).to_csv().encode(),
         file_name="monthly_backtest.csv", mime="text/csv")
 
 # ---------------- Tab 3: crash periods ----------------
 with tab3:
-    st.subheader("Behaviour in the main momentum-crash periods")
+    st.markdown("##### How did each strategy do in the big momentum crashes?")
     periods = [("1930-01", "1939-12", "1930s"), ("2000-01", "2009-12", "2000s"),
                ("2019-01", str(idx[-1]), f"2019–{idx[-1]}")]
-    # keep only the part of each period inside the chosen sample
     periods = [(max(pd.Period(a, "M"), idx[0]), min(pd.Period(b, "M"), idx[-1]), t) for a, b, t in periods]
     periods = [(a, b, t) for a, b, t in periods if len(tot.loc[a:b]) >= 12]
     if not periods:
         st.info("The chosen sample does not cover any of the crash periods (1930s, 2000s, 2019 onwards).")
     else:
-        crash_series = NETS
         fig = make_subplots(rows=1, cols=len(periods), subplot_titles=[f"{t} ({a}–{b})" for a, b, t in periods])
-        crash_rows = []
+        crash_rows = {}
         for j, (a, b, t) in enumerate(periods, start=1):
-            for s in crash_series:
+            for s in NETS:
                 c = cum(tot.loc[a:b, s])
                 fig.add_trace(go.Scatter(x=c.index.to_timestamp(how="end"), y=c.values, name=LABELS[s], legendgroup=s,
                                          showlegend=(j == 1),
-                                         line=dict(color=COLORS[s], width=2.4 if s == "CI net" else 1.4,
+                                         line=dict(color=COLORS[s], width=2.6 if s == "CI net" else 1.4,
                                                    dash=DASH.get(s, "solid"))), row=1, col=j)
-            t_ = perf_table(tot.loc[a:b], ex.loc[a:b], crash_series)
-            for s in crash_series:
-                crash_rows.append({"Period": t, "Strategy": LABELS[s],
-                                   "Cumulative return": f"{t_.loc['Final value of $1', s] - 1:.1%}",
-                                   "Worst month": f"{t_.loc['Worst month', s]:.1%}",
-                                   "Max drawdown": f"{t_.loc['Max drawdown', s]:.1%}",
-                                   "Sharpe": f"{t_.loc['Sharpe ratio', s]:.2f}",
-                                   "Skewness": f"{t_.loc['Skewness', s]:.2f}",
-                                   "Excess kurtosis": f"{t_.loc['Excess kurtosis', s]:.2f}"})
-        fig.update_layout(height=420, legend=dict(orientation="h", y=-0.15), margin=dict(t=60, b=10),
-                          title="Cumulative total return after costs in each period (each panel starts at 1)")
+            t_ = perf_table(tot.loc[a:b], ex.loc[a:b], NETS)
+            for s in NETS:
+                r_ = crash_rows.setdefault(SHORT[s], {})
+                r_[(t, "Total return")] = f"{t_.loc['Final value of $1', s] - 1:.0%}"
+                r_[(t, "Worst month")] = f"{t_.loc['Worst month', s]:.1%}"
+                r_[(t, "Max drawdown")] = f"{t_.loc['Max drawdown', s]:.0%}"
+        fig.update_layout(height=400, legend=dict(orientation="h", y=-0.15), margin=dict(t=60, b=10),
+                          title="Growth of $1 in each period, after costs")
         st.plotly_chart(fig, width="stretch")
-        st.dataframe(pd.DataFrame(crash_rows).set_index(["Period", "Strategy"]), width="stretch")
+        st.dataframe(pd.DataFrame(crash_rows).T, width="stretch")
+        st.caption("After costs. Max drawdown = largest fall from a peak within the period.")
 
-    st.subheader("The ten worst MOM (plain Momentum, gross) months and what the strategies did")
-    worst = tot["MOM"].nsmallest(10).index
-    T4 = pd.DataFrame({
-        "MOM": tot.loc[worst, "MOM"], "MOM net": tot.loc[worst, "MOM net"], "CVOL": tot.loc[worst, "CVOL"],
-        "CVOL net": tot.loc[worst, "CVOL net"], "CI": tot.loc[worst, "CI"],
-        "CI net": tot.loc[worst, "CI net"], "Market (t)": mkt_m.loc[worst],
-        "Market 2Y (t-1)": sig.loc[worst, "mkt_2y"], "β_MOM (t-1)": sig.loc[worst, "beta_mom"],
-        "σ̂ (t-1)": sig.loc[worst, "sigma_hat"],
-        "CI on": sig.loc[worst, "crash"] & use_crash,
-        "CVOL weight": W.loc[worst, "CVOL"], "CI weight": W.loc[worst, "CI"],
-    })
-    T4.index = T4.index.astype(str)
-    fmts = {c: "{:.1%}" for c in ["MOM", "MOM net", "CVOL", "CVOL net", "CI", "CI net", "Market (t)", "Market 2Y (t-1)"]}
-    fmts |= {"β_MOM (t-1)": "{:.2f}", "σ̂ (t-1)": "{:.2f}", "CVOL weight": "{:.2f}", "CI weight": "{:.2f}"}
-    T4f = T4.astype(object)
-    for c, f in fmts.items():
-        T4f[c] = ["–" if pd.isna(v) else f.format(v) for v in T4[c]]
-    st.dataframe(spell_out(T4f), width="stretch")
+    with st.expander("The ten worst months for plain momentum, and what the strategies did"):
+        worst = tot["MOM"].nsmallest(10).index
+        T4 = pd.DataFrame({
+            "🚀 MOM": tot.loc[worst, "MOM net"], "〰️ CVOL": tot.loc[worst, "CVOL net"], "🛡️ CI": tot.loc[worst, "CI net"],
+            "Market": mkt_m.loc[worst], "Crash warning on?": np.where(sig.loc[worst, "crash"] & use_crash, "yes", "no"),
+            "CI position": W.loc[worst, "CI"],
+        })
+        T4.index = T4.index.astype(str)
+        st.dataframe(T4.style.format({c: "{:.1%}" for c in ["🚀 MOM", "〰️ CVOL", "🛡️ CI", "Market"]}
+                                     | {"CI position": "{:+.2f}"}), width="stretch")
+        st.caption("Returns after costs. CI position = weight on WML; negative means the position was reversed.")
 
 # ---------------- Tab 4: exposure and signals ----------------
 with tab4:
     t = W.index.to_timestamp()
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.65, 0.35], vertical_spacing=0.06,
-                        subplot_titles=["Weight on WML (Winners Minus Losers; shaded: crash indicator on)",
-                                        "σ̂: forecast WML volatility (annualised)"])
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.65, 0.35], vertical_spacing=0.08,
+                        subplot_titles=["Position size on WML (shaded months: crash warning on, CI reversed)",
+                                        "Forecast momentum risk σ̂ (volatility per year)"])
     if use_crash:
-        on = sig.loc[idx, "crash"].values
-        # shade each crash month
-        for ts, flag in zip(t, on):
+        for ts, flag in zip(t, sig.loc[idx, "crash"].values):
             if flag:
                 fig.add_vrect(x0=ts, x1=ts + pd.offsets.MonthEnd(1), fillcolor=COLORS["CI"], opacity=0.15,
                               line_width=0, row="all", col=1)
-    fig.add_trace(go.Scatter(x=t, y=W["CI"], name="CI (Crash-Indicator) weight", line=dict(color=COLORS["CI"], width=1.2)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=t, y=W["CVOL"], name="CVOL (Constant-Volatility) weight", line=dict(color=COLORS["CVOL"], width=1, dash="dot")),
+    fig.add_trace(go.Scatter(x=t, y=W["CI"], name="CI position", line=dict(color=COLORS["CI net"], width=1.3)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=t, y=W["CVOL"], name="CVOL position", line=dict(color=COLORS["CVOL"], width=1, dash="dot")),
                   row=1, col=1)
     fig.add_hline(y=1, line=dict(color="#666666", dash="dash", width=1), row=1, col=1)
-    fig.add_trace(go.Scatter(x=t, y=sig.loc[idx, "sigma_hat"], name="σ̂", line=dict(color="#191919", width=1)),
+    fig.add_trace(go.Scatter(x=t, y=sig.loc[idx, "sigma_hat"], name="σ̂", line=dict(color="#888888", width=1)),
                   row=2, col=1)
-    fig.update_layout(height=600, legend=dict(orientation="h", y=-0.1), margin=dict(t=50, b=10))
+    fig.update_layout(height=560, legend=dict(orientation="h", y=-0.1), margin=dict(t=50, b=10))
     st.plotly_chart(fig, width="stretch")
 
     a = W["CI"].abs()
-    cap_txt = f"{int((a >= cap - 1e-9).sum())} months at the cap" if cap is not None else "no cap"
-    st.markdown(
-        f"Momentum exposure |w| of CI (Crash-Indicator momentum): average **{a.mean():.2f}**, maximum **{a.max():.2f}** ({cap_txt}). "
-        f"Gross equity exposure 2|w|: average **{2 * a.mean():.0%}**, maximum **{2 * a.max():.0%}**; net exposure 0 %.  \n"
-        f"Latest month ({idx[-1]}): forecast volatility {sig.loc[idx[-1], 'sigma_hat']:.0%}, "
-        f"CI weight {W.loc[idx[-1], 'CI']:.2f}, crash indicator "
-        f"{'on' if (use_crash and sig.loc[idx[-1], 'crash']) else 'off'}.")
+    m = st.columns(4)
+    m[0].metric("Average position |w|", f"{a.mean():.2f}")
+    m[1].metric("Largest position |w|", f"{a.max():.2f}")
+    m[2].metric("Months at the cap", "no cap" if cap is None else f"{int((a >= cap - 1e-9).sum())}")
+    m[3].metric(f"Crash warning in {idx[-1]}", "ON" if (use_crash and sig.loc[idx[-1], "crash"]) else "off")
+    st.caption("A position of 1 means $1 long winners and $1 short losers per $1 of capital (same as MOM). "
+               "The dashed line marks 1.")
 
 # ---------------- Tab 5: cost sensitivity ----------------
 with tab5:
-    st.subheader("Sharpe ratio after costs as a function of the trading cost")
+    st.markdown("##### How high can trading costs go before CI stops beating the market?")
     grid = np.arange(0, 101, 2)
     curves = {s: [] for s in ["CI", "CVOL", "MOM"]}
     for c in grid:
@@ -549,51 +629,45 @@ with tab5:
     mkt_sr = T_all.loc["Sharpe ratio", "Market net"]
     fig = go.Figure()
     for s, v in curves.items():
-        fig.add_trace(go.Scatter(x=grid, y=v, name=NAMES[s] + ", after costs", line=dict(color=COLORS[s], width=2)))
+        fig.add_trace(go.Scatter(x=grid, y=v, name=NAMES[s], line=dict(color=COLORS[f"{s} net"], width=2.4 if s == "CI" else 1.6)))
     fig.add_hline(y=mkt_sr, line=dict(color=COLORS["Market net"], dash="dash"),
-                  annotation_text=f"Market net Sharpe {mkt_sr:.2f} (after {FEE_TXT})", annotation_position="top right")
-    fig.add_vline(x=tc_bps, line=dict(color="#999999", dash="dot"), annotation_text=f"chosen: {tc_bps} bps")
-    fig.update_layout(height=420, xaxis_title="One-way trading cost (bps = basis points, both legs)", yaxis_title="Sharpe ratio",
+                  annotation_text=f"Market Sharpe {mkt_sr:.2f}", annotation_position="top right")
+    fig.add_vline(x=tc_bps, line=dict(color="#999999", dash="dot"), annotation_text=f"your setting: {tc_bps} bps")
+    fig.update_layout(height=420, xaxis_title="Trading cost (bps per trade, 1 bp = 0.01 %)", yaxis_title="Sharpe ratio",
                       legend=dict(orientation="h", y=-0.2), margin=dict(t=30, b=10))
     st.plotly_chart(fig, width="stretch")
     above = grid[np.array(curves["CI"]) > mkt_sr]
     if len(above) == 0:
-        st.markdown("CI (Crash-Indicator momentum) does not beat the market Sharpe ratio even at zero cost in this sample.")
+        st.info("In this sample, CI does not beat the market's Sharpe ratio even with zero trading costs.")
     elif above.max() == grid.max():
-        st.markdown(f"CI (Crash-Indicator momentum) beats the market Sharpe ratio at every cost up to {grid.max()} bps.")
+        st.success(f"CI beats the market's Sharpe ratio at every cost up to {grid.max()} bps.")
     else:
-        st.markdown(f"**Break-even cost:** CI (Crash-Indicator momentum) keeps a higher Sharpe ratio than the market (after its fee) up to about "
-                    f"**{above.max()} bps** one-way.")
+        st.success(f"**Break-even:** CI beats the market's Sharpe ratio as long as trading costs stay below about "
+                   f"**{above.max()} bps** per trade.")
 
 # ---------------- Tab 6: method and data ----------------
 with tab6:
     st.markdown(r"""
-**Strategies** (weights decided at the start of month *t* with data up to the end of month *t−1*)
+**Strategies** (each month's position uses only data available at the end of the previous month)
 
-| Code | Rule |
-|---|---|
-| **MOM** (Momentum) | $w_t = 1$: long winner decile (Hi PRIOR), short loser decile (Lo PRIOR) |
-| **CVOL** (Constant-Volatility momentum) | $w_t = \sigma_{target}/\hat\sigma_t$, with $\hat\sigma^2_t = 21\sum_{j=0}^{125} r^2_{WML,d-j}/126$, annualised ×12 |
-| **CI** (Crash-Indicator momentum) | as CVOL, but $w_t = -\sigma_{target}/\hat\sigma_t$ when the crash indicator $I_{C,t-1}=1$ |
+| Code | Full name | Rule |
+|---|---|---|
+| **MOM** | Momentum | $w_t = 1$: long winner decile (Hi PRIOR), short loser decile (Lo PRIOR) |
+| **CVOL** | Constant-Volatility momentum | $w_t = \sigma_{target}/\hat\sigma_t$, with $\hat\sigma$ from the last 126 daily WML returns |
+| **CI** | Crash-Indicator momentum | as CVOL, but $w_t = -\sigma_{target}/\hat\sigma_t$ when the crash indicator is on |
 
-**Crash indicator:** bear market (cumulative market return over the last 24 months < 0) **and** a positive
-market return in month *t−1* (rebound) **and** a negative momentum beta (OLS of the last 126 daily WML returns
-on the daily market excess return). The rebound indicator is lagged one month so that the rule is tradeable.
+**Crash indicator:** bear market (market return over the last 24 months < 0) **and** a positive market return
+last month (rebound) **and** a negative momentum beta (β_MOM, from the last 126 daily returns).
 
-**Returns:** the investor holds capital in T-bills and adds the long-short overlay: $R_t = R_{f,t} + w_t\,WML_t$.
-The leverage cap limits $|w|$ (size of each leg); gross equity exposure is $2|w|$.
+**Returns:** capital is held in T-bills (one-month US Treasury bills) and the long-short position is added:
+$R_t = R_{f,t} + w_t\,WML_t$. The leverage cap limits $|w|$, the size of each leg.
 
-**Trading costs:** one-way bps on all notional traded, counting **both legs**. Each month a share of each leg
-(the replacement rate) is re-sorted, and changes in exposure and sign flips are traded in full:
-turnover $= 2\,[\,|w_t| + |w_{t-1}| - 2\,\text{kept}\,(1-\text{replacement})\,]$.
+**Trading costs:** charged per trade on everything bought and sold, on **both legs**. Each month a share of each
+leg (the replacement rate, 70 %) is re-sorted; changes in position size and reversals are traded in full.
+The market benchmark is charged an index-fund fee instead (0.05 % a year by default).
 
-**Market benchmark after costs:** the market is charged the index-fund fee chosen in the sidebar
-(default 0.05 % a year), so that it is compared with the strategies on an after-cost basis too.
-
-**Abbreviations:** MOM = Momentum · CVOL = Constant-Volatility momentum · CI = Crash-Indicator momentum ·
-WML = Winners Minus Losers · net / gross = after / before costs · bps = basis points (0.01 %) ·
-CAGR = Compound Annual Growth Rate · CAPM = Capital Asset Pricing Model · T-bills = one-month US Treasury bills ·
-CRSP = Center for Research in Security Prices · σ̂ = forecast volatility · β_MOM = momentum beta.
+**Abbreviations:** WML = Winners Minus Losers · bps = basis points (0.01 %) · CAGR = Compound Annual Growth
+Rate · CAPM = Capital Asset Pricing Model · σ̂ = forecast volatility · β_MOM = momentum beta.
 
 **Data:** Kenneth R. French Data Library (10 portfolios formed on prior 12-2 return, monthly and daily;
 Fama/French 3 factors, monthly and daily), downloaded when the app starts and cached for 24 hours.
