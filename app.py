@@ -376,8 +376,9 @@ h5 {{font-weight: 600; letter-spacing: -0.005em;}}
 .hero-title {{font-size: 1.75rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.15; color: {INK};}}
 .hero-sub {{font-size: 0.95rem; color: light-dark(#4B5563, #9AA4B2); margin-top: 0.2rem;}}
 .verdict {{font-size: 1.35rem; line-height: 1.4; font-weight: 500; letter-spacing: -0.01em; color: {INK};
-           max-width: 44ch; margin: 1.1rem 0 0.9rem 0;}}
+           max-width: 52ch; margin: 1.1rem 0 0.9rem 0;}}
 .verdict b {{color: {ACCENT}; font-weight: 700;}}
+.verdict-sub {{font-size: 0.86rem; line-height: 1.55; color: {MUTED}; max-width: 75ch; margin: -0.3rem 0 0.9rem 0;}}
 
 /* KPI comparison bars (CI vs market) */
 .cmp {{margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: light-dark(#4B5563, #9AA4B2);}}
@@ -710,22 +711,38 @@ ci, mk = T_all["CI net"], T_all["Market net"]
 # ---- the answer first: one sentence, then CI-vs-market tiles, next to next month's position ----
 ci_end, mk_end = ci["Final value of $1"], mk["Final value of $1"]
 ratio = ci_end / mk_end
-rel = (f"{ratio:.1f}× what the stock market made" if ratio >= 1.05 else
-       f"against {money(mk_end)} for the stock market" if ratio <= 0.95 else "about the same as the stock market")
 dd_ci, dd_mk = neg(f"{ci['Max drawdown']:.0%}"), neg(f"{mk['Max drawdown']:.0%}")
-verdict = (f'After trading costs, <b>CI turned $1 into {money(ci_end)}</b>, {rel}, and its worst fall was '
-           f"{dd_ci} against the market's {dd_mk}.")
+if ratio >= 1.05:
+    verdict = (f"After trading costs, <b>CI beat the stock market</b>: $1 grew to {money(ci_end)}, {ratio:.1f}× the "
+               f"market's {money(mk_end)}, and its worst fall was {dd_ci} against the market's {dd_mk}.")
+elif ratio <= 0.95:
+    verdict = (f"After trading costs, <b>the stock market beat CI</b> over this period: $1 grew to {money(mk_end)} in "
+               f"the market against {money(ci_end)} in CI. CI's worst fall was {dd_ci}, the market's {dd_mk}.")
+else:
+    verdict = (f"After trading costs, <b>CI and the stock market ended level</b>: $1 grew to about {money(ci_end)} "
+               f"in both. CI's worst fall was {dd_ci}, the market's {dd_mk}.")
+ci_gross = T_all["CI"]
+verdict_sub = (f"Why costs matter: before costs CI earned {ci_gross['CAGR']:.1%} a year. CI trades a lot (it re-sorts "
+               f"both legs every month), so {tc_bps} bps per trade cuts that to {ci['CAGR']:.1%}, against "
+               f"{mk['CAGR']:.1%} for the market after its {market_fee:.2f}% fund fee.")
 
 
-def kpi_cmp(label, ci_v, mk_v, fmt, tip):
-    """KPI tile: CI value large, with CI and market as two comparison bars."""
+def kpi_cmp(label, ci_v, mk_v, fmt, tip, higher_is_better=True):
+    """KPI tile: CI value large, a plain-words verdict against the market, then CI and market as two bars."""
     top = max(abs(ci_v), abs(mk_v)) or 1.0
+    better = (ci_v > mk_v) if higher_is_better else (abs(ci_v) < abs(mk_v))
+    same = np.isclose(ci_v, mk_v, rtol=0.01, atol=1e-4)
+    rule = "higher is better" if higher_is_better else "lower is better"
+    word = ('<span>Same as the market</span>' if same else
+            '<span class="good">▲ Better than the market</span>' if better else
+            '<span class="bad">▼ Worse than the market</span>')
 
     def bar(v, color):
         return (f'<span style="flex:1"><span class="bar" style="display:block;width:{max(abs(v) / top * 100, 2):.0f}%;'
                 f'background:{color}"></span></span>')
     return (f'<div class="kpi" title="{tip}"><div class="kpi-label">{label}</div>'
-            f'<div class="kpi-value">{neg(fmt.format(ci_v))}</div><div class="cmp">'
+            f'<div class="kpi-value">{neg(fmt.format(ci_v))}</div>'
+            f'<div class="kpi-sub">{word} · {rule}</div><div class="cmp">'
             f'<div class="cmp-row"><span class="who">CI</span>{bar(ci_v, SERIES["CI"])}<span style="width:3.6rem"></span></div>'
             f'<div class="cmp-row"><span class="who">Market</span>{bar(mk_v, SERIES["Market"])}'
             f'<span style="width:3.6rem;text-align:right">{neg(fmt.format(mk_v))}</span></div></div></div>')
@@ -778,16 +795,17 @@ def position_card():
 
 left, right = st.columns([2.7, 1], gap="large")
 with left:
-    st.markdown(f'<div class="verdict">{verdict}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="verdict">{verdict}</div><div class="verdict-sub">{verdict_sub}</div>',
+                unsafe_allow_html=True)
     st.markdown('<div class="kpis" style="margin-bottom:0.6rem">'
                 + kpi_cmp("Return per year", ci["CAGR"], mk["CAGR"], "{:.1%}",
                           "CAGR (Compound Annual Growth Rate), after costs.")
                 + kpi_cmp("Sharpe ratio", ci["Sharpe ratio"], mk["Sharpe ratio"], "{:.2f}",
                           "Return above cash per unit of risk. Higher is better.")
                 + kpi_cmp("Volatility", ci["Ann. volatility"], mk["Ann. volatility"], "{:.1%}",
-                          "How much returns swing per year. Lower is calmer.")
+                          "How much returns swing per year. Lower is calmer.", higher_is_better=False)
                 + kpi_cmp("Worst fall", ci["Max drawdown"], mk["Max drawdown"], "{:.1%}",
-                          "Max drawdown: the largest drop from a peak to a later low.")
+                          "Max drawdown: the largest drop from a peak to a later low.", higher_is_better=False)
                 + '</div>', unsafe_allow_html=True)
 with right:
     st.markdown(position_card(), unsafe_allow_html=True)
