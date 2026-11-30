@@ -355,8 +355,21 @@ st.markdown(f"""
 h5 {{font-weight: 600; letter-spacing: -0.005em;}}
 
 /* accent colour comes from .streamlit/config.toml (primaryColor), no CSS filter hacks needed */
-[data-testid="stTab"][aria-selected="true"] p {{font-weight: 600;}}
-[data-testid="stTab"] p {{font-size: 0.9rem;}}
+/* tabs: a clear bar of buttons; the open tab is filled with the accent colour */
+[data-testid="stTabs"] [role="tablist"] {{gap: 0.3rem; padding: 0.3rem; margin: 1.4rem 0 0.8rem 0;
+  background: light-dark(#EEF1F5, #161B22); border: 1px solid {HAIRLINE}; border-radius: 10px;}}
+[data-testid="stTabs"] [role="tablist"]::after {{display: none;}}
+[data-baseweb="tab-highlight"], [data-baseweb="tab-border"] {{display: none !important;}}
+[data-testid="stTab"] {{height: auto !important; min-height: 2.6rem; padding: 0.35rem 1.05rem !important;
+  border-radius: 7px; transition: background-color 120ms;}}
+[data-testid="stTab"] p {{font-size: 0.96rem !important; font-weight: 500; color: light-dark(#374151, #C3CAD5);}}
+[data-testid="stTab"]:hover {{background: light-dark(#E0E7F1, #1F2A3D);}}
+[data-testid="stTab"][aria-selected="true"] {{background: light-dark(#1D3A6E, #7FA7E8);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);}}
+[data-testid="stTab"][aria-selected="true"] p {{color: light-dark(#FFFFFF, #0E1116) !important; font-weight: 600;}}
+[data-testid="stTab"] .react-aria-SelectionIndicator {{display: none;}}
+[data-testid="stTab"]:focus-visible, [data-testid="stTab"][data-focus-visible] {{
+  outline: 2px solid light-dark(#1D3A6E, #7FA7E8); outline-offset: 2px;}}
 
 /* header */
 .hero {{display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.75rem;}}
