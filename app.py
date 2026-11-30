@@ -382,6 +382,15 @@ h5 {{font-weight: 600; letter-spacing: -0.005em;}}
 .pos-scale {{display: flex; justify-content: space-between; font-size: 0.7rem; color: #9AA4B2;}}
 .pos-text {{font-size: 0.8rem; line-height: 1.5; color: #C3CAD5; margin-top: 0.6rem;}}
 
+/* intro: what the app is about + how to use it */
+.intro {{display: grid; grid-template-columns: 1.6fr 1fr; gap: 1.5rem; margin: 1.2rem 0 0.2rem 0;
+         border: 1px solid {HAIRLINE}; border-radius: 10px; padding: 1.1rem 1.3rem; background: #12161D;}}
+.intro-h {{font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: {MUTED};
+           margin-bottom: 0.45rem;}}
+.intro p, .intro li {{font-size: 0.88rem; line-height: 1.6; color: #C3CAD5; margin: 0 0 0.55rem 0; max-width: 70ch;}}
+.intro ul {{margin: 0; padding-left: 1.1rem;}}
+.intro b {{color: {INK}; font-weight: 600;}}
+
 /* three-step explainer */
 .steps {{display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; list-style: none;
          padding: 0; margin: 0.4rem 0 0 0;}}
@@ -392,7 +401,7 @@ h5 {{font-weight: 600; letter-spacing: -0.005em;}}
 /* phones and narrow windows */
 @media (max-width: 900px) {{
   .cards, .kpis {{grid-template-columns: repeat(2, minmax(0, 1fr));}}
-  .steps {{grid-template-columns: 1fr;}}
+  .steps, .intro {{grid-template-columns: 1fr;}}
   .verdict {{font-size: 1.15rem;}}
   table.kt {{display: block; overflow-x: auto;}}
 }}
@@ -507,7 +516,7 @@ adv = st.sidebar.expander("Advanced settings")
 with adv:
     weighting = st.radio("Decile portfolios", ["Value-weighted", "Equal-weighted"], key="w_weight", horizontal=True,
                          help="How stocks are weighted inside the winner and loser portfolios. "
-                              "The product uses value weights, as in the thesis.")
+                              "The base case uses value weights.")
     replacement = st.slider("Monthly replacement rate", 30, 100, 70, 5, format="%d%%", key="w_repl",
                             help="Assumed share of each portfolio leg that is sold and replaced at the monthly "
                                  "re-sort. Used for trading costs. Base case: 70%.") / 100
@@ -572,7 +581,7 @@ with main_box:
                                   "expected volatility is close to this number. Base case: 12%.") / 100
     cap_txt = st.select_slider("Leverage cap", CAP_OPTIONS, value="1.5×", key="w_cap",
                                help="Largest position on each side, per $1 of capital. 1.5× = at most $1.50 long "
-                                    "and $1.50 short. 'No cap' reproduces the thesis. Base case: 1.5×.")
+                                    "and $1.50 short. 'No cap' lets the position grow freely. Base case: 1.5×.")
     cap = None if cap_txt == "No cap" else float(cap_txt.rstrip("×"))
     use_crash = st.toggle("Crash indicator", value=True, key="w_crash",
                           help="On: CI reverses its position when a crash is likely (rebound after a bear market). "
@@ -653,6 +662,27 @@ st.markdown(
     'stock market.</div></div></div><div class="strip" style="margin:0">'
     f'<span class="chip">{idx[0].strftime("%b %Y")} – {idx[-1].strftime("%b %Y")} · {len(idx) / 12:.1f} years</span>'
     f'<span class="chip">Data through {last_month.strftime("%b %Y")}</span></div></div>', unsafe_allow_html=True)
+
+st.markdown(
+    '<div class="intro"><div>'
+    '<div class="intro-h">What this app is about</div>'
+    '<p><b>Momentum</b> is one of the most persistent patterns in stock markets: shares that have risen most over '
+    'the past year tend to keep outperforming those that have fallen most. A momentum strategy buys these '
+    '“winners” and short-sells the “losers”. It has paid well over almost a century, but it suffers rare, '
+    'violent <b>crashes</b>, usually when the market rebounds sharply after a bear market and yesterday\'s losers '
+    'suddenly jump.</p>'
+    '<p>This app tests whether two simple risk rules fix that. <b>CI</b> (Crash-Indicator momentum) keeps the '
+    'strategy\'s risk near a chosen target and reverses the position when a crash warning is on. It is compared '
+    'with plain momentum (MOM), the risk-targeted version without the warning (CVOL) and simply holding the US '
+    'stock market, using real US data back to 1929, after trading costs.</p></div>'
+    '<div><div class="intro-h">How to use it</div><ul>'
+    '<li><b>Read the headline</b> below: what $1 in CI would have grown to, and how CI compares with the market.</li>'
+    '<li><b>Change the rules</b> in the sidebar: sample period, risk target, leverage cap, crash warning and '
+    'trading costs. Everything updates at once.</li>'
+    '<li><b>Explore the tabs</b> for the full growth chart, key statistics, how each strategy did in past crashes, '
+    'the position over time, the cost break-even and the method.</li>'
+    '<li><b>Check next month</b> on the right: the position CI would hold now, based on the latest data.</li>'
+    '</ul></div></div>', unsafe_allow_html=True)
 
 T_all = perf_table(tot, ex, NETS + GROSS)
 ci, mk = T_all["CI net"], T_all["Market net"]
@@ -969,8 +999,7 @@ Fama/French 3 factors, monthly and daily), downloaded when the app starts and ca
     st.markdown("**Data source used in this session:**")
     for kname, v in sources.items():
         st.markdown(f"- {kname}: {v}")
-    st.caption("References: Jegadeesh & Titman (1993); Barroso & Santa-Clara (2015); Dierkes & Krupski (2022); "
-               "Mellenthin (2025), *The Momentum Strategy and Its Crashes*.")
+    st.caption("References: Jegadeesh & Titman (1993); Barroso & Santa-Clara (2015); Dierkes & Krupski (2022).")
 
 # ---------------- Below the tabs: the strategies in three rules ----------------
 st.markdown(
