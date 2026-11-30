@@ -1,12 +1,30 @@
+# Light and dark themes. Viewers switch between them in the app menu (⋮ → Settings → Theme);
+# by default the app follows the viewer's system setting.
+
 [theme]
-base = "dark"
+baseRadius = "small"
+font = "sans-serif"
+
+[theme.light]
+primaryColor = "#1D3A6E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F4F6"
+textColor = "#111827"
+borderColor = "#E5E7EB"
+
+[theme.light.sidebar]
+backgroundColor = "#F7F8FA"
+
+[theme.dark]
 primaryColor = "#7FA7E8"
 backgroundColor = "#0E1116"
 secondaryBackgroundColor = "#161B22"
 textColor = "#E6E9EF"
 borderColor = "#262D38"
-baseRadius = "small"
-font = "sans-serif"
+
+[theme.dark.sidebar]
+backgroundColor = "#12161D"
 
 [client]
-toolbarMode = "minimal"
+# "viewer" keeps the app menu (with the light/dark switch) visible; "minimal" would hide it
+toolbarMode = "viewer"
